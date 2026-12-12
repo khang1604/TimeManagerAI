@@ -31,15 +31,18 @@ def _render_table_image(
     blur: bool = False,
     merged_note: str = "",
 ) -> None:
-    width, height = 920, 320
+    width, height = 1160, 380
     img = Image.new("RGB", (width, height), color=(255, 255, 255))
     draw = ImageDraw.Draw(img)
-    font = ImageFont.load_default()
+    try:
+        font = ImageFont.load_default(size=20)
+    except TypeError:
+        font = ImageFont.load_default()
 
     headers = ["Nhan vien", "Thu 2", "Thu 3", "Thu 4", "Thu 5", "Thu 6"]
-    col_w = [200, 140, 140, 140, 140, 140]
-    row_h = 48
-    x0, y0 = 20, 30
+    col_w = [260, 170, 170, 170, 170, 170]
+    row_h = 56
+    x0, y0 = 25, 30
 
     # Header row
     cx = x0

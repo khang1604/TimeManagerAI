@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from src.perception.schemas import ScheduleEvent
-from src.perception.text_parser import QwenTextBackend, TextLLMBackend, _strip_code_fences
+from src.perception.text_parser import QwenTextBackend, TextLLMBackend, _strip_code_fences, parse_schedule_text
 
 
 @dataclass(frozen=True)
@@ -89,15 +89,13 @@ class OcrQwenAdapter:
         lines = self.ocr_engine.extract_lines(path)
         ocr_text = "\n".join(lines)
         prompt = (
-            f"Từ nội dung OCR bảng phân ca sau, chỉ trích xuất các ca làm việc của nhân viên "
-            f"'{target_person}' (student_id='{student_id}') thành JSON array theo schema "
-            f"ScheduleEvent (event_type='work', timezone='+07:00').\n\nOCR:\n{ocr_text}"
+            f"Từ nội dung OCR bảng phân ca sau, chỉ trích xuất các ca làm việc (bỏ qua 'OFF') của nhân viên "
+            f"'{target_person}' (student_id='{student_id}') thành JSON array theo schema ScheduleEvent "
+            f"(các trường: event_id, student_id='{student_id}', title, event_type='work', "
+            f"start_at và end_at dạng ISO-8601 +07:00 bắt đầu từ ngày 2026-12-07 cho Thu 2, "
+            f"location_id='Store_Q1', is_fixed=false, priority=3, source='vision_parser', status='draft').\n\nOCR:\n{ocr_text}"
         )
-        raw_json = _strip_code_fences(self.text_llm.generate_json(prompt))
-        payload = json.loads(raw_json)
-        if isinstance(payload, dict):
-            payload = [payload]
-        events = [ScheduleEvent.model_validate(item) for item in payload]
+        events = parse_schedule_text(prompt, backend=self.text_llm)
         return VisionParseResult(
             backend_name=self.backend_name,
             target_person=target_person,
