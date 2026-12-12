@@ -1,0 +1,27 @@
+# Environment
+.env
+*.env.local
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+.venv/
+venv/
+
+# Large raw/model artifacts & local DB
+data/raw/**/*.zip
+data/raw/**/*.tar.bz2
+data/raw/**/*.parquet
+data/local/*.db
+models/*.pkl
+models/*.json
+models/*.ubj
+models/*.npz
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

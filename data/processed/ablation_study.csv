@@ -1,0 +1,6 @@
+experiment,num_features,accuracy,macro_f1,recall_high_class_2
+EXP01_Hours,3,0.7267,0.7316,0.6311
+EXP02_Difficulty,5,0.7311,0.737,0.6557
+EXP03_RestTravel,14,0.8111,0.8165,0.8115
+EXP04_Deadlines,16,0.8089,0.8143,0.7951
+EXP05_RollingTemporal,20,0.8222,0.8282,0.8197

@@ -1,0 +1,148 @@
+"""Text NLU parser using Qwen/Qwen3-4B-Instruct-2507 (Colab T4) with offline regex fallback."""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime, timedelta, timezone
+from typing import Any, Protocol
+
+from pydantic import ValidationError
+
+from src.perception.schemas import ScheduleEvent
+
+TZ_VN = timezone(timedelta(hours=7))
+DEFAULT_MODEL_ID = "Qwen/Qwen3-4B-Instruct-2507"
+
+
+class TextLLMBackend(Protocol):
+    """Protocol for text-to-JSON extraction backends."""
+
+    def generate_json(self, prompt: str) -> str:
+        """Return raw JSON string extracted from user text."""
+        ...
+
+
+class QwenTextBackend:
+    """Lazy-loaded HuggingFace backend for Qwen/Qwen3-4B-Instruct-2507 (non-thinking)."""
+
+    def __init__(self, model_id: str = DEFAULT_MODEL_ID, load_in_4bit: bool = True) -> None:
+        self.model_id = model_id
+        self.load_in_4bit = load_in_4bit
+        self._model: Any = None
+        self._tokenizer: Any = None
+
+    def _ensure_loaded(self) -> None:
+        if self._model is not None:
+            return
+        from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+
+        self._tokenizer = AutoTokenizer.from_pretrained(self.model_id)
+        kwargs: dict[str, Any] = {"device_map": "auto"}
+        if self.load_in_4bit:
+            kwargs["quantization_config"] = BitsAndBytesConfig(load_in_4bit=True)
+        self._model = AutoModelForCausalLM.from_pretrained(self.model_id, **kwargs)
+
+    def generate_json(self, prompt: str) -> str:
+        """Run non-thinking inference and return assistant text."""
+        self._ensure_loaded()
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "Bạn là bộ trích xuất lịch sang JSON chuẩn. Chỉ trả về JSON array hợp lệ, "
+                    "không thêm markdown hay giải thích."
+                ),
+            },
+            {"role": "user", "content": prompt},
+        ]
+        text = self._tokenizer.apply_chat_template(
+            messages,
+            tokenize=False,
+            add_generation_prompt=True,
+            enable_thinking=False,
+        )
+        inputs = self._tokenizer([text], return_tensors="pt").to(self._model.device)
+        output_ids = self._model.generate(**inputs, max_new_tokens=1024, do_sample=False)
+        generated = output_ids[0][inputs.input_ids.shape[1] :]
+        return self._tokenizer.decode(generated, skip_special_tokens=True).strip()
+
+
+class RuleFallbackTextBackend:
+    """Deterministic offline parser for Vietnamese schedule snippets (used in CPU tests)."""
+
+    _TIME_RANGE_RE = re.compile(
+        r"(?P<sh>\d{1,2})[:h](?P<sm>\d{2})\s*[-–đến]+\s*(?P<eh>\d{1,2})[:h](?P<em>\d{2})"
+    )
+
+    def __init__(self, default_date: str = "2026-12-07") -> None:
+        self.default_date = default_date
+
+    def generate_json(self, prompt: str) -> str:
+        """Extract basic time ranges from Vietnamese text into JSON list."""
+        student_match = re.search(r"(SV\d{3,})", prompt, re.IGNORECASE)
+        student_id = student_match.group(1).upper() if student_match else "SV001"
+        base_day = datetime.strptime(self.default_date, "%Y-%m-%d").replace(tzinfo=TZ_VN)
+
+        events: list[dict[str, Any]] = []
+        for idx, segment in enumerate(re.split(r"[,;\n]+", prompt), start=1):
+            match = self._TIME_RANGE_RE.search(segment)
+            if not match:
+                continue
+            sh, sm = int(match.group("sh")), int(match.group("sm"))
+            eh, em = int(match.group("eh")), int(match.group("em"))
+            start_dt = base_day.replace(hour=sh, minute=sm)
+            end_dt = base_day.replace(hour=eh, minute=em)
+            if end_dt <= start_dt:
+                end_dt += timedelta(days=1)
+
+            lower = segment.lower()
+            is_work = any(kw in lower for kw in ("làm", "ca ", "shift", "part-time"))
+            event_type = "work" if is_work else "study"
+            difficulty = 5 if ("nặng" in lower or "khó" in lower) else None
+            events.append(
+                {
+                    "event_id": f"TXT_{idx:03d}",
+                    "student_id": student_id,
+                    "title": segment.strip()[:80] or ("Ca làm" if is_work else "Môn học"),
+                    "event_type": event_type,
+                    "start_at": start_dt.isoformat(),
+                    "end_at": end_dt.isoformat(),
+                    "difficulty": difficulty,
+                    "location_id": "Store_Q1" if is_work else "Campus_Main",
+                    "is_fixed": not is_work,
+                    "priority": 1 if not is_work else 3,
+                    "source": "text_parser",
+                    "status": "draft" if is_work else "confirmed",
+                }
+            )
+        return json.dumps(events, ensure_ascii=False)
+
+
+def _strip_code_fences(raw: str) -> str:
+    cleaned = raw.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    return cleaned.strip()
+
+
+def parse_schedule_text(
+    text: str,
+    backend: TextLLMBackend | None = None,
+) -> list[ScheduleEvent]:
+    """Parse natural-language schedule text into validated ScheduleEvent objects."""
+    if not text.strip():
+        return []
+    active_backend = backend or RuleFallbackTextBackend()
+    raw_json = _strip_code_fences(active_backend.generate_json(text))
+    payload = json.loads(raw_json)
+    if isinstance(payload, dict):
+        payload = [payload]
+    events: list[ScheduleEvent] = []
+    for item in payload:
+        try:
+            events.append(ScheduleEvent.model_validate(item))
+        except ValidationError as exc:
+            raise ValueError(f"Invalid extracted schedule event: {exc}") from exc
+    return events

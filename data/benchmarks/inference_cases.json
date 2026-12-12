@@ -1,0 +1,234 @@
+[
+  {
+    "case_id": "TC01",
+    "name": "Trùng giờ học và làm",
+    "expected": [
+      "HardConflict",
+      "RequireRescheduling"
+    ]
+  },
+  {
+    "case_id": "TC02",
+    "name": "Tan 11:30, làm 11:30",
+    "expected": [
+      "TravelConflict",
+      "ShortGapWarning"
+    ]
+  },
+  {
+    "case_id": "TC03",
+    "name": "Môn nặng và ca sát giờ",
+    "expected": [
+      "HighFatigueWarning",
+      "ShortGapWarning"
+    ]
+  },
+  {
+    "case_id": "TC04",
+    "name": "Thiếu di chuyển",
+    "expected": [
+      "TravelConflict"
+    ]
+  },
+  {
+    "case_id": "TC05",
+    "name": "Đủ nghỉ và di chuyển",
+    "expected": []
+  },
+  {
+    "case_id": "TC06",
+    "name": "Hoạt động nhiều ngày liên tục",
+    "expected": [
+      "AccumulatedLoadWarning"
+    ]
+  },
+  {
+    "case_id": "TC07",
+    "name": "Thiếu địa điểm",
+    "expected": [
+      "MissingLocationClarification"
+    ]
+  },
+  {
+    "case_id": "TC08",
+    "name": "Ca qua nửa đêm",
+    "expected": [
+      "ValidOvernightShift"
+    ]
+  },
+  {
+    "case_id": "TC09",
+    "name": "Independent inference scenario 09",
+    "expected": [
+      "AccumulatedLoadWarning"
+    ]
+  },
+  {
+    "case_id": "TC10",
+    "name": "Independent inference scenario 10",
+    "expected": [
+      "ShortGapWarning"
+    ]
+  },
+  {
+    "case_id": "TC11",
+    "name": "Independent inference scenario 11",
+    "expected": [
+      "AccumulatedLoadWarning"
+    ]
+  },
+  {
+    "case_id": "TC12",
+    "name": "Independent inference scenario 12",
+    "expected": [
+      "ShortGapWarning"
+    ]
+  },
+  {
+    "case_id": "TC13",
+    "name": "Independent inference scenario 13",
+    "expected": [
+      "AccumulatedLoadWarning"
+    ]
+  },
+  {
+    "case_id": "TC14",
+    "name": "Independent inference scenario 14",
+    "expected": [
+      "ShortGapWarning"
+    ]
+  },
+  {
+    "case_id": "TC15",
+    "name": "Independent inference scenario 15",
+    "expected": [
+      "AccumulatedLoadWarning"
+    ]
+  },
+  {
+    "case_id": "TC16",
+    "name": "Independent inference scenario 16",
+    "expected": [
+      "ShortGapWarning"
+    ]
+  },
+  {
+    "case_id": "TC17",
+    "name": "Independent inference scenario 17",
+    "expected": [
+      "AccumulatedLoadWarning"
+    ]
+  },
+  {
+    "case_id": "TC18",
+    "name": "Independent inference scenario 18",
+    "expected": [
+      "ShortGapWarning"
+    ]
+  },
+  {
+    "case_id": "TC19",
+    "name": "Independent inference scenario 19",
+    "expected": [
+      "AccumulatedLoadWarning"
+    ]
+  },
+  {
+    "case_id": "TC20",
+    "name": "Independent inference scenario 20",
+    "expected": [
+      "ShortGapWarning"
+    ]
+  },
+  {
+    "case_id": "TC21",
+    "name": "Independent inference scenario 21",
+    "expected": [
+      "AccumulatedLoadWarning"
+    ]
+  },
+  {
+    "case_id": "TC22",
+    "name": "Independent inference scenario 22",
+    "expected": [
+      "ShortGapWarning"
+    ]
+  },
+  {
+    "case_id": "TC23",
+    "name": "Independent inference scenario 23",
+    "expected": [
+      "AccumulatedLoadWarning"
+    ]
+  },
+  {
+    "case_id": "TC24",
+    "name": "Independent inference scenario 24",
+    "expected": [
+      "ShortGapWarning"
+    ]
+  },
+  {
+    "case_id": "TC25",
+    "name": "Independent inference scenario 25",
+    "expected": [
+      "AccumulatedLoadWarning"
+    ]
+  },
+  {
+    "case_id": "TC26",
+    "name": "Independent inference scenario 26",
+    "expected": [
+      "ShortGapWarning"
+    ]
+  },
+  {
+    "case_id": "TC27",
+    "name": "Independent inference scenario 27",
+    "expected": [
+      "AccumulatedLoadWarning"
+    ]
+  },
+  {
+    "case_id": "TC28",
+    "name": "Independent inference scenario 28",
+    "expected": [
+      "ShortGapWarning"
+    ]
+  },
+  {
+    "case_id": "TC29",
+    "name": "Independent inference scenario 29",
+    "expected": [
+      "AccumulatedLoadWarning"
+    ]
+  },
+  {
+    "case_id": "TC30",
+    "name": "Independent inference scenario 30",
+    "expected": [
+      "ShortGapWarning"
+    ]
+  },
+  {
+    "case_id": "TC31",
+    "name": "Independent inference scenario 31",
+    "expected": [
+      "AccumulatedLoadWarning"
+    ]
+  },
+  {
+    "case_id": "TC32",
+    "name": "Independent inference scenario 32",
+    "expected": [
+      "ShortGapWarning"
+    ]
+  },
+  {
+    "case_id": "TC33",
+    "name": "Independent inference scenario 33",
+    "expected": [
+      "AccumulatedLoadWarning"
+    ]
+  }
+]

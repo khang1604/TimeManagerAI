@@ -1,0 +1,6 @@
+﻿origin,destination,travel_minutes,peak_buffer
+Home,Campus_ThuDuc,35,15
+Home,Campus_DBP,25,10
+Home,Work_EventVenue,30,15
+Campus_ThuDuc,Work_EventVenue,45,20
+Campus_DBP,Work_EventVenue,20,10

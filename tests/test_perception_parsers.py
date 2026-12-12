@@ -1,0 +1,64 @@
+"""Offline tests for text_parser and vision_parser Adapter contracts."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from src.perception.text_parser import parse_schedule_text
+from src.perception.vision_parser import OcrQwenAdapter
+
+
+class _MockOcrEngine:
+    def extract_lines(self, image_path: Path) -> list[str]:
+        return [
+            "Nhân viên | Thứ Hai",
+            "An (SV001) | 13:00-17:00",
+            "Bình (SV002) | 07:30-11:30",
+        ]
+
+
+class _MockJsonLlm:
+    def generate_json(self, prompt: str) -> str:
+        assert "An" in prompt
+        return json.dumps(
+            [
+                {
+                    "event_id": "IMG_001",
+                    "student_id": "SV001",
+                    "title": "Ca chiều",
+                    "event_type": "work",
+                    "start_at": "2026-12-07T13:00:00+07:00",
+                    "end_at": "2026-12-07T17:00:00+07:00",
+                    "location_id": "Store_Q1",
+                    "is_fixed": False,
+                    "priority": 2,
+                    "source": "vision_parser",
+                    "status": "draft",
+                }
+            ]
+        )
+
+
+def test_rule_fallback_text_parser_extracts_demo_1130() -> None:
+    """Offline fallback parser handles the mandatory 11:30 scenario."""
+    text = "SV001: Môn nặng 07:30-11:30, ca làm 11:30-15:30"
+    events = parse_schedule_text(text)
+    assert len(events) == 2
+    assert events[0].event_type == "study"
+    assert events[0].difficulty == 5
+    assert events[1].event_type == "work"
+    assert events[1].duration_minutes == 240.0
+
+
+def test_ocr_qwen_adapter_contract(tmp_path: Path) -> None:
+    """OcrQwenAdapter extracts and validates ScheduleEvent list from mock OCR + LLM."""
+    dummy_img = tmp_path / "shift_table.png"
+    dummy_img.write_bytes(b"fake-image-bytes")
+
+    adapter = OcrQwenAdapter(ocr_engine=_MockOcrEngine(), text_llm=_MockJsonLlm())
+    result = adapter.parse_image(dummy_img, target_person="An", student_id="SV001")
+    assert result.backend_name == "ocr_qwen3_4b"
+    assert result.valid_json is True
+    assert len(result.events) == 1
+    assert result.events[0].student_id == "SV001"

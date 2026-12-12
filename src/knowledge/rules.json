@@ -1,0 +1,58 @@
+[
+  {
+    "rule_id": "R01",
+    "premises": ["TimeOverlap"],
+    "conclusion": "HardConflict",
+    "severity": "CRITICAL",
+    "description": "Hai sự kiện trùng lặp khoảng thời gian nửa mở."
+  },
+  {
+    "rule_id": "R02",
+    "premises": ["ShortGap"],
+    "conclusion": "ShortGapWarning",
+    "severity": "WARNING",
+    "description": "Khoảng đệm hiệu dụng nhỏ hơn ngưỡng nghỉ tối thiểu (45-60 phút)."
+  },
+  {
+    "rule_id": "R03",
+    "premises": ["InsufficientTravel"],
+    "conclusion": "TravelConflict",
+    "severity": "CRITICAL",
+    "description": "Khoảng trống giữa hai sự kiện nhỏ hơn thời gian di chuyển."
+  },
+  {
+    "rule_id": "R04",
+    "premises": ["HeavyCourse", "ConsecutiveWork", "ShortGap"],
+    "conclusion": "HighFatigueWarning",
+    "severity": "WARNING",
+    "description": "Môn học nặng đi liền ca làm và thiếu thời gian nghỉ phục hồi."
+  },
+  {
+    "rule_id": "R05",
+    "premises": ["LongStreakDays", "HighWeeklyLoad"],
+    "conclusion": "AccumulatedLoadWarning",
+    "severity": "WARNING",
+    "description": "Chuỗi ngày hoạt động liên tục dài kết hợp tổng tải tuần cao."
+  },
+  {
+    "rule_id": "R06",
+    "premises": ["HardConflict"],
+    "conclusion": "RequireRescheduling",
+    "severity": "CRITICAL",
+    "description": "Xung đột cứng bắt buộc phải đổi lịch hoặc chọn ca thay thế."
+  },
+  {
+    "rule_id": "R06b",
+    "premises": ["TravelConflict"],
+    "conclusion": "RequireRescheduling",
+    "severity": "CRITICAL",
+    "description": "Xung đột di chuyển bắt buộc phải đổi ca hoặc điều chỉnh lịch."
+  },
+  {
+    "rule_id": "R07",
+    "premises": ["MissingLocation"],
+    "conclusion": "MissingLocationClarification",
+    "severity": "INFO",
+    "description": "Thiếu thông tin địa điểm để tính thời gian di chuyển; cần hỏi bổ sung."
+  }
+]

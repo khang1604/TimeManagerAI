@@ -1,0 +1,6 @@
+model,accuracy,macro_f1,recall_high_class_2,train_time_s
+XGBoost,0.8222,0.8282,0.8197,0.337
+LogisticRegression,0.8222,0.8259,0.8197,0.031
+RandomForest,0.7956,0.8027,0.7787,0.269
+DecisionTree,0.7756,0.7827,0.7377,0.012
+NaiveBayesScratch,0.7422,0.7498,0.7377,0.001

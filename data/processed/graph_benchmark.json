@@ -1,0 +1,16 @@
+{
+  "nodes": 18,
+  "edges": 126,
+  "coloring": {
+    "natural": {
+      "num_colors": 12,
+      "is_valid": true,
+      "time_ms": 0.072
+    },
+    "degree_desc": {
+      "num_colors": 12,
+      "is_valid": true,
+      "time_ms": 0.069
+    }
+  }
+}
