@@ -35,12 +35,16 @@ class QwenTextBackend:
     def _ensure_loaded(self) -> None:
         if self._model is not None:
             return
+        import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
         self._tokenizer = AutoTokenizer.from_pretrained(self.model_id)
         kwargs: dict[str, Any] = {"device_map": "auto"}
         if self.load_in_4bit:
-            kwargs["quantization_config"] = BitsAndBytesConfig(load_in_4bit=True)
+            kwargs["quantization_config"] = BitsAndBytesConfig(
+                load_in_4bit=True,
+                bnb_4bit_compute_dtype=torch.float16,
+            )
         self._model = AutoModelForCausalLM.from_pretrained(self.model_id, **kwargs)
 
     def generate_json(self, prompt: str) -> str:
@@ -127,6 +131,19 @@ def _strip_code_fences(raw: str) -> str:
     return cleaned.strip()
 
 
+_BAD_TZ_RE = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+07:)[^\d\"]+")
+
+
+def _sanitize_extracted_item(item: dict[str, Any]) -> dict[str, Any]:
+    """Repair minor 4-bit LLM token glitches in ISO-8601 +07:00 timestamps."""
+    fixed = dict(item)
+    for key in ("start_at", "end_at"):
+        val = fixed.get(key)
+        if isinstance(val, str):
+            fixed[key] = _BAD_TZ_RE.sub(r"\g<1>00", val)
+    return fixed
+
+
 def parse_schedule_text(
     text: str,
     backend: TextLLMBackend | None = None,
@@ -142,7 +159,7 @@ def parse_schedule_text(
     events: list[ScheduleEvent] = []
     for item in payload:
         try:
-            events.append(ScheduleEvent.model_validate(item))
+            events.append(ScheduleEvent.model_validate(_sanitize_extracted_item(item)))
         except ValidationError as exc:
             raise ValueError(f"Invalid extracted schedule event: {exc}") from exc
     return events

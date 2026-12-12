@@ -62,3 +62,33 @@ def test_ocr_qwen_adapter_contract(tmp_path: Path) -> None:
     assert result.valid_json is True
     assert len(result.events) == 1
     assert result.events[0].student_id == "SV001"
+
+
+def test_parse_schedule_text_repairs_4bit_tz_glitch() -> None:
+    """Sanitizer repairs corrupted +07:XX timezone suffix from 4-bit LLM output."""
+
+    class _GlitchBackend:
+        def generate_json(self, prompt: str) -> str:
+            return json.dumps(
+                [
+                    {
+                        "event_id": "EVT001",
+                        "student_id": "SV001",
+                        "title": "AI",
+                        "event_type": "study",
+                        "start_at": "2026-12-07T07:30:00+07:00",
+                        "end_at": "2026-12-07T11:30:00+07:ัน",
+                        "difficulty": 5,
+                        "location_id": "Campus",
+                        "is_fixed": True,
+                        "priority": 1,
+                        "source": "qwen3_4b",
+                        "status": "confirmed",
+                    }
+                ]
+            )
+
+    events = parse_schedule_text("dummy", backend=_GlitchBackend())
+    assert len(events) == 1
+    assert events[0].end_at.hour == 11
+    assert events[0].end_at.minute == 30
