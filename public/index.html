@@ -104,8 +104,9 @@
     let lastProposed = [];
     let shapChartInstance = null;
 
-    const DEFAULT_BACKEND_URL = 'https://focused-lie-metallica-earned.trycloudflare.com';
-    backendInput.value = localStorage.getItem('tm_backend_url') || DEFAULT_BACKEND_URL;
+    const DEFAULT_BACKEND_URL = 'https://debatable-jawline-undivided.ngrok-free.dev';
+    const savedUrl = localStorage.getItem('tm_backend_url') || '';
+    backendInput.value = (!savedUrl || savedUrl.includes('trycloudflare.com')) ? DEFAULT_BACKEND_URL : savedUrl;
 
     document.getElementById('toggleSettingsBtn').onclick = () => {
       document.getElementById('serverConfigBox').classList.toggle('hidden');
