@@ -190,33 +190,123 @@
     }
 
     function offlineFallbackResponse(text, includeAlt) {
-      const is1130 = text.includes('07:30') && text.includes('11:30');
-      const isOvernight = text.includes('22:00') || text.includes('02:00');
-      const isMissingLoc = !text.includes('Campus') && !text.includes('Store');
-      let before;
-      if (isOvernight) {
-        before = [{ title: 'Ca đêm', start_at: '2026-12-07T22:00:00+07:00', end_at: '2026-12-08T02:00:00+07:00', location_id: 'Store_Q1' }];
-      } else if (isMissingLoc) {
-        before = [{ title: 'Ca làm', start_at: '2026-12-07T13:00:00+07:00', end_at: '2026-12-07T17:00:00+07:00', location_id: null }];
+      const trimmed = text.trim();
+      const events = [];
+
+      // 1. Parse pasted CSV if present
+      if (trimmed.toLowerCase().startsWith('event_id,')) {
+        const lines = trimmed.split(/\r?\n/).slice(1).filter(Boolean);
+        lines.forEach((line, idx) => {
+          const cols = line.split(',');
+          if (cols.length >= 6) {
+            events.push({
+              title: cols[2] || `Sự kiện ${idx + 1}`,
+              event_type: cols[3] || 'work',
+              start_at: cols[4],
+              end_at: cols[5],
+              difficulty: cols[6] ? Number(cols[6]) : null,
+              location_id: cols[7] || null,
+            });
+          }
+        });
       } else {
-        before = [
-          { title: 'Môn AI (nặng)', start_at: '2026-12-07T07:30:00+07:00', end_at: '2026-12-07T11:30:00+07:00', location_id: 'Campus' },
-          { title: 'Ca ban đầu', start_at: '2026-12-07T11:30:00+07:00', end_at: '2026-12-07T15:30:00+07:00', location_id: 'Store_Q1' }
-        ];
+        // 2. Parse any HH:MM-HH:MM segments from Vietnamese text
+        const segments = trimmed.split(/[,;\n]+/).filter(Boolean);
+        const timeRe = /(\d{1,2})[:h](\d{2})\s*[-–đến]+\s*(\d{1,2})[:h](\d{2})/;
+        segments.forEach((seg, idx) => {
+          const m = seg.match(timeRe);
+          if (!m) return;
+          const sh = m[1].padStart(2, '0'), sm = m[2];
+          const eh = m[3].padStart(2, '0'), em = m[4];
+          const isOvernight = Number(eh) < Number(sh);
+          const isWork = /làm|ca |shift|part-time/i.test(seg);
+          const locMatch = seg.match(/(?:tại|ở)\s+([A-Za-z0-9_]+)/i);
+          events.push({
+            title: seg.trim().slice(0, 45) || (isWork ? `Ca làm ${idx + 1}` : `Môn học ${idx + 1}`),
+            event_type: isWork ? 'work' : 'study',
+            start_at: `2026-12-07T${sh}:${sm}:00+07:00`,
+            end_at: `2026-12-${isOvernight ? '08' : '07'}T${eh}:${em}:00+07:00`,
+            difficulty: /nặng|khó|độ khó\s*[45]/i.test(seg) ? 5 : null,
+            location_id: locMatch ? locMatch[1] : null,
+          });
+        });
       }
-      const proposed = (is1130 && includeAlt)
-        ? [before[0], { title: 'Ca thay thế', start_at: '2026-12-07T13:00:00+07:00', end_at: '2026-12-07T17:00:00+07:00', location_id: 'Store_Q1' }]
-        : before;
+
+      if (!events.length) {
+        events.push({
+          title: 'Ca làm',
+          event_type: 'work',
+          start_at: '2026-12-07T13:00:00+07:00',
+          end_at: '2026-12-07T17:00:00+07:00',
+          difficulty: null,
+          location_id: null,
+        });
+      }
+
+      // 3. Deterministic conflict & rule checks in browser
+      const violations = [];
+      const toMin = (iso) => {
+        const d = new Date(iso);
+        return d.getTime() / 60000;
+      };
+      events.forEach(e => {
+        if (!e.location_id) {
+          violations.push({ rule_id: 'R07', conclusion: 'Thiếu địa điểm', message: `Sự kiện "${e.title}" chưa có địa điểm để tính thời gian di chuyển.` });
+        }
+      });
+
+      const sorted = [...events].sort((a, b) => toMin(a.start_at) - toMin(b.start_at));
+      let needsReschedule = false;
+      for (let i = 0; i < sorted.length - 1; i++) {
+        const a = sorted[i], b = sorted[i + 1];
+        if (toMin(a.start_at) < toMin(b.end_at) && toMin(b.start_at) < toMin(a.end_at)) {
+          violations.push({ rule_id: 'R01', conclusion: 'Trùng lịch cứng', message: `"${a.title}" trùng giờ với "${b.title}".` });
+          needsReschedule = true;
+        } else {
+          const gap = toMin(b.start_at) - toMin(a.end_at);
+          const sameDay = a.start_at.slice(0, 10) === b.start_at.slice(0, 10);
+          if (sameDay && gap <= 180 && a.location_id && b.location_id) {
+            const tMove = a.location_id === b.location_id ? 0 : 20;
+            const reqRest = a.difficulty >= 4 ? 60 : 45;
+            if (gap < tMove) {
+              violations.push({ rule_id: 'R03', conclusion: 'Thiếu thời gian di chuyển', message: `Đệm ${gap} phút nhỏ hơn thời gian di chuyển (${tMove} phút).` });
+              needsReschedule = true;
+            } else if (gap - tMove < reqRest) {
+              violations.push({ rule_id: 'R02', conclusion: 'Thiếu đệm nghỉ', message: `Đệm hiệu dụng ${gap - tMove} phút nhỏ hơn nghỉ tối thiểu (${reqRest} phút).` });
+            }
+          }
+        }
+      }
+
+      const proposed = events.map(e => ({ ...e }));
+      if (needsReschedule && includeAlt) {
+        const idx = proposed.findIndex(e => e.event_type === 'work');
+        if (idx >= 0) {
+          proposed[idx] = {
+            ...proposed[idx],
+            title: 'Ca thay thế (đề xuất)',
+            start_at: '2026-12-07T13:00:00+07:00',
+            end_at: '2026-12-07T17:00:00+07:00',
+            location_id: proposed[idx].location_id || 'Store_Q1',
+          };
+        }
+      }
+
+      const summary = violations.length
+        ? `Phát hiện ${violations.length} lưu ý/xung đột.${needsReschedule && includeAlt ? ' Đã đề xuất chuyển sang ca thay thế 13:00–17:00.' : ''}`
+        : 'Lịch hợp lệ, không phát hiện xung đột cứng hay thiếu thời gian nghỉ.';
       return {
-        before_events: before,
+        before_events: events,
         proposed_events: proposed,
-        violations: isMissingLoc
-          ? [{ rule_id: 'R07', conclusion: 'Thiếu địa điểm', message: 'Thiếu địa điểm để tính thời gian di chuyển.' }]
-          : (is1130 ? [{ rule_id: 'R03', conclusion: 'Thiếu thời gian di chuyển', message: 'Đệm 0 phút nhỏ hơn thời gian di chuyển (20 phút) và nghỉ ngơi (60 phút).' }] : []),
-        overload_before: { top_shap_factors: [{ feature: 'Thời gian nghỉ thiếu', shap_value: 0.42 }, { feature: 'Tỷ trọng môn nặng', shap_value: 0.28 }, { feature: 'Tổng giờ 3 ngày', shap_value: 0.19 }] },
-        explanation_vi: isOvernight
-          ? 'Ca đêm 22:00–02:00 qua nửa đêm hợp lệ, không phát hiện xung đột cứng.'
-          : `Đã phân tích lịch của bạn.${is1130 && includeAlt ? ' Đề xuất đổi sang ca 13:00–17:00 để đảm bảo đủ thời gian di chuyển và nghỉ ngơi.' : ''} Bạn có muốn lưu lịch này không?`
+        violations,
+        overload_before: {
+          top_shap_factors: [
+            { feature: 'Thời gian nghỉ thiếu', shap_value: needsReschedule ? 0.42 : 0.08 },
+            { feature: 'Tỷ trọng môn nặng', shap_value: events.some(e => (e.difficulty || 0) >= 4) ? 0.28 : 0.10 },
+            { feature: 'Tổng giờ 3 ngày', shap_value: 0.19 },
+          ],
+        },
+        explanation_vi: `${summary} Bạn có muốn lưu lịch này không?`,
       };
     }
 
@@ -230,7 +320,8 @@
           const res = await fetch(`${url}/api/analyze-text`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': 'true' },
-            body: JSON.stringify({ text, student_id: 'SV001', include_alt: includeAlt, use_gpu: true })
+            body: JSON.stringify({ text, student_id: 'SV001', include_alt: includeAlt, use_gpu: true }),
+            signal: AbortSignal.timeout(8000),
           });
           if (res.ok) {
             loadingEl.remove();
