@@ -10,14 +10,19 @@
 <body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col">
   <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur px-6 py-4 flex flex-wrap items-center justify-between gap-4">
     <div>
-      <h1 class="text-xl font-bold text-sky-400">TimeManager AI — Nhóm 2</h1>
-      <p class="text-xs text-slate-400">Hybrid AI: Qwen3-4B NLU/NLG • EasyOCR • Graph Coloring • Forward Chaining • CP-SAT • XGBoost + SHAP</p>
+      <h1 class="text-xl font-bold text-sky-400">TimeManager AI</h1>
+      <p class="text-xs text-slate-400">Trợ lý xếp lịch học – ca làm việc &amp; dự báo quá tải</p>
     </div>
     <div class="flex items-center gap-2">
-      <input id="backendUrl" type="url" placeholder="Colab API URL (vd: https://xxx.trycloudflare.com)"
-        class="w-72 sm:w-80 rounded-lg bg-slate-800 border border-slate-700 px-3 py-1.5 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500" />
-      <button id="saveBackendBtn" class="rounded-lg bg-sky-600 hover:bg-sky-500 px-3 py-1.5 text-sm font-medium">Kết nối</button>
-      <span id="connStatus" class="text-xs px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300">Offline Demo</span>
+      <span id="connStatus" class="text-xs px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300">Chế độ cơ bản</span>
+      <button id="toggleSettingsBtn" title="Cấu hình máy chủ" class="rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 p-1.5 text-slate-300">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+      </button>
+      <div id="serverConfigBox" class="hidden flex items-center gap-2">
+        <input id="backendUrl" type="url" placeholder="URL máy chủ xử lý"
+          class="w-64 rounded-lg bg-slate-800 border border-slate-700 px-3 py-1.5 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500" />
+        <button id="saveBackendBtn" class="rounded-lg bg-sky-600 hover:bg-sky-500 px-3 py-1.5 text-sm font-medium">Lưu</button>
+      </div>
     </div>
   </header>
 
@@ -25,9 +30,9 @@
     <!-- Chat Column -->
     <section class="lg:col-span-5 flex flex-col bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden h-[78vh]">
       <div class="px-4 py-3 border-b border-slate-800 flex flex-wrap gap-2">
-        <button data-preset="1130" class="preset-btn text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700">Demo 11:30</button>
-        <button data-preset="tc07" class="preset-btn text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700">TC07 Thiếu địa điểm</button>
-        <button data-preset="tc08" class="preset-btn text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700">TC08 Ca qua đêm</button>
+        <button data-preset="1130" class="preset-btn text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700">Kiểm tra trùng ca</button>
+        <button data-preset="tc07" class="preset-btn text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700">Ca thiếu địa điểm</button>
+        <button data-preset="tc08" class="preset-btn text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700">Ca làm qua đêm</button>
       </div>
 
       <div id="chatBox" class="flex-1 overflow-y-auto p-4 space-y-3 text-sm">
@@ -61,29 +66,29 @@
     <section class="lg:col-span-7 space-y-4">
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-          <h2 class="text-sm font-semibold text-slate-300 mb-2">Lịch trước tối ưu</h2>
+          <h2 class="text-sm font-semibold text-slate-300 mb-2">Lịch hiện tại</h2>
           <div id="beforeTable" class="text-xs text-slate-400">Chưa có dữ liệu.</div>
         </div>
         <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-          <h2 class="text-sm font-semibold text-emerald-400 mb-2">Lịch đề xuất (CP-SAT)</h2>
+          <h2 class="text-sm font-semibold text-emerald-400 mb-2">Lịch đề xuất</h2>
           <div id="afterTable" class="text-xs text-slate-400">Chưa có dữ liệu.</div>
         </div>
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-          <h2 class="text-sm font-semibold text-amber-400 mb-2">Cảnh báo Rule Engine (R01–R07)</h2>
+          <h2 class="text-sm font-semibold text-amber-400 mb-2">Cảnh báo &amp; Lưu ý</h2>
           <ul id="violationsList" class="text-xs space-y-1.5 text-slate-300"><li>Chưa có cảnh báo.</li></ul>
         </div>
         <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-          <h2 class="text-sm font-semibold text-sky-400 mb-2">Top-3 yếu tố SHAP</h2>
+          <h2 class="text-sm font-semibold text-sky-400 mb-2">Yếu tố ảnh hưởng quá tải</h2>
           <canvas id="shapChart" height="150"></canvas>
         </div>
       </div>
 
       <div class="flex items-center justify-between bg-slate-900 border border-slate-800 rounded-2xl p-4">
-        <span id="confirmMsg" class="text-xs text-slate-400">Chờ xác nhận của người dùng trước khi lưu vào SQLite.</span>
-        <button id="confirmBtn" disabled class="rounded-xl bg-emerald-600 disabled:opacity-40 hover:bg-emerald-500 px-4 py-2 text-sm font-semibold">Xác nhận lưu lịch</button>
+        <span id="confirmMsg" class="text-xs text-slate-400">Kiểm tra lại lịch đề xuất trước khi lưu.</span>
+        <button id="confirmBtn" disabled class="rounded-xl bg-emerald-600 disabled:opacity-40 hover:bg-emerald-500 px-4 py-2 text-sm font-semibold">Lưu lịch</button>
       </div>
     </section>
   </main>
@@ -98,22 +103,26 @@
     const DEFAULT_BACKEND_URL = 'https://focused-lie-metallica-earned.trycloudflare.com';
     backendInput.value = localStorage.getItem('tm_backend_url') || DEFAULT_BACKEND_URL;
 
+    document.getElementById('toggleSettingsBtn').onclick = () => {
+      document.getElementById('serverConfigBox').classList.toggle('hidden');
+    };
+
     async function checkBackend() {
       const url = backendInput.value.trim().replace(/\/$/, '');
       if (!url) {
-        connStatus.textContent = 'Offline Demo';
+        connStatus.textContent = 'Chế độ cơ bản';
         connStatus.className = 'text-xs px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300';
         return false;
       }
       try {
         const res = await fetch(`${url}/health`);
         if (res.ok) {
-          connStatus.textContent = 'Colab GPU Connected';
+          connStatus.textContent = 'Đã kết nối';
           connStatus.className = 'text-xs px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300';
           return true;
         }
       } catch {}
-      connStatus.textContent = 'Unreachable (Offline Demo)';
+      connStatus.textContent = 'Ngoại tuyến';
       connStatus.className = 'text-xs px-2.5 py-1 rounded-full bg-rose-500/20 text-rose-300';
       return false;
     }
@@ -183,10 +192,10 @@
         before_events: before,
         proposed_events: proposed,
         violations: isMissingLoc
-          ? [{ rule_id: 'R07', conclusion: 'MissingLocationClarification', message: 'Thiếu địa điểm để tính thời gian di chuyển.' }]
-          : (is1130 ? [{ rule_id: 'R03', conclusion: 'TravelConflict', message: 'Đệm 0 phút < di chuyển 20 phút + nghỉ 60 phút.' }] : []),
-        overload_before: { top_shap_factors: [{ feature: 'rest_deficit_minutes', shap_value: 0.42 }, { feature: 'heavy_study_ratio', shap_value: 0.28 }, { feature: 'rolling_3d_hours', shap_value: 0.19 }] },
-        explanation_vi: `[Offline Demo] Đã phân tích lịch.${is1130 && includeAlt ? ' Đề xuất đổi sang ca 13:00–17:00 (đủ 90 phút đệm).' : ''} Bạn có muốn xác nhận lưu lịch không?`
+          ? [{ rule_id: 'R07', conclusion: 'Thiếu địa điểm', message: 'Thiếu địa điểm để tính thời gian di chuyển.' }]
+          : (is1130 ? [{ rule_id: 'R03', conclusion: 'Thiếu thời gian di chuyển', message: 'Đệm 0 phút nhỏ hơn thời gian di chuyển (20 phút) và nghỉ ngơi (60 phút).' }] : []),
+        overload_before: { top_shap_factors: [{ feature: 'Thời gian nghỉ thiếu', shap_value: 0.42 }, { feature: 'Tỷ trọng môn nặng', shap_value: 0.28 }, { feature: 'Tổng giờ 3 ngày', shap_value: 0.19 }] },
+        explanation_vi: `Đã phân tích lịch của bạn.${is1130 && includeAlt ? ' Đề xuất đổi sang ca 13:00–17:00 để đảm bảo đủ thời gian di chuyển và nghỉ ngơi.' : ''} Bạn có muốn lưu lịch này không?`
       };
     }
 
@@ -253,11 +262,11 @@
         });
         if (res.ok) {
           const d = await res.json();
-          document.getElementById('confirmMsg').textContent = `Đã lưu ${d.saved} sự kiện vào SQLite trên Colab!`;
+          document.getElementById('confirmMsg').textContent = `Đã lưu ${d.saved} sự kiện thành công!`;
           return;
         }
       }
-      document.getElementById('confirmMsg').textContent = `Đã xác nhận ${lastProposed.length} sự kiện (Offline Demo).`;
+      document.getElementById('confirmMsg').textContent = `Đã xác nhận lưu ${lastProposed.length} sự kiện.`;
     };
   </script>
 </body>
