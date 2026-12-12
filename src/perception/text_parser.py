@@ -153,22 +153,40 @@ def _strip_code_fences(raw: str) -> str:
     return cleaned
 
 
-_BAD_TZ_RE = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+07:)[^\d\"]+")
+_BAD_TZ_RE = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+07:)[^\"]+")
 
 
-def _sanitize_extracted_item(item: dict[str, Any]) -> dict[str, Any]:
-    """Repair minor 4-bit LLM token glitches in ISO-8601 +07:00 timestamps."""
+def _sanitize_extracted_item(
+    item: dict[str, Any],
+    default_student_id: str = "SV001",
+    default_event_type: str = "study",
+) -> dict[str, Any]:
+    """Repair minor 4-bit LLM glitches (tz suffix, overnight end_at, omitted defaults)."""
     fixed = dict(item)
+    fixed.setdefault("student_id", default_student_id)
+    fixed.setdefault("event_type", default_event_type)
+    fixed.setdefault("title", "Sự kiện")
     for key in ("start_at", "end_at"):
         val = fixed.get(key)
         if isinstance(val, str):
             fixed[key] = _BAD_TZ_RE.sub(r"\g<1>00", val)
+    start_val, end_val = fixed.get("start_at"), fixed.get("end_at")
+    if isinstance(start_val, str) and isinstance(end_val, str):
+        try:
+            s_dt = datetime.fromisoformat(start_val)
+            e_dt = datetime.fromisoformat(end_val)
+            if e_dt <= s_dt:
+                fixed["end_at"] = (e_dt + timedelta(days=1)).isoformat()
+        except ValueError:
+            pass
     return fixed
 
 
 def parse_schedule_text(
     text: str,
     backend: TextLLMBackend | None = None,
+    default_student_id: str = "SV001",
+    default_event_type: str = "study",
 ) -> list[ScheduleEvent]:
     """Parse natural-language schedule text into validated ScheduleEvent objects."""
     if not text.strip():
@@ -181,7 +199,11 @@ def parse_schedule_text(
     events: list[ScheduleEvent] = []
     seen_ids: dict[str, int] = {}
     for item in payload:
-        cleaned = _sanitize_extracted_item(item)
+        cleaned = _sanitize_extracted_item(
+            item,
+            default_student_id=default_student_id,
+            default_event_type=default_event_type,
+        )
         raw_id = str(cleaned.get("event_id") or "EVT").strip()
         count = seen_ids.get(raw_id, 0) + 1
         seen_ids[raw_id] = count

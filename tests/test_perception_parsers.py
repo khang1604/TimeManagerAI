@@ -92,3 +92,31 @@ def test_parse_schedule_text_repairs_4bit_tz_glitch() -> None:
     assert len(events) == 1
     assert events[0].end_at.hour == 11
     assert events[0].end_at.minute == 30
+
+
+def test_parse_schedule_text_repairs_overnight_and_000_tz() -> None:
+    """Sanitizer repairs +07:000, omitted student_id/event_type, and overnight end_at."""
+
+    class _OvernightGlitchBackend:
+        def generate_json(self, prompt: str) -> str:
+            return json.dumps(
+                [
+                    {
+                        "event_id": "1",
+                        "title": "Ca đêm",
+                        "start_at": "2026-12-07T22:00:00+07:00",
+                        "end_at": "2026-12-07T02:00:00+07:000",
+                    }
+                ]
+            )
+
+    events = parse_schedule_text(
+        "dummy",
+        backend=_OvernightGlitchBackend(),
+        default_student_id="SV009",
+        default_event_type="work",
+    )
+    assert len(events) == 1
+    assert events[0].student_id == "SV009"
+    assert events[0].event_type == "work"
+    assert events[0].end_at.day == 8

@@ -95,7 +95,12 @@ class OcrQwenAdapter:
             f"start_at và end_at dạng ISO-8601 +07:00 bắt đầu từ ngày 2026-12-07 cho Thu 2, "
             f"location_id='Store_Q1', is_fixed=false, priority=3, source='vision_parser', status='draft').\n\nOCR:\n{ocr_text}"
         )
-        events = parse_schedule_text(prompt, backend=self.text_llm)
+        events = parse_schedule_text(
+            prompt,
+            backend=self.text_llm,
+            default_student_id=student_id,
+            default_event_type="work",
+        )
         return VisionParseResult(
             backend_name=self.backend_name,
             target_person=target_person,
