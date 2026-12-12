@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import os
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -20,7 +21,16 @@ from src.perception.vision_parser import OcrQwenAdapter
 
 TZ_VN = timezone(timedelta(hours=7))
 
-app = FastAPI(title="TimeManager AI API", version="0.1.0")
+
+@asynccontextmanager
+async def _lifespan(app_instance: FastAPI) -> Any:
+    """Preload Qwen3-4B on GPU startup so the first user request does not time out."""
+    if os.getenv("TIMEMANAGER_PRELOAD_LLM", "0") == "1":
+        _get_qwen()._ensure_loaded()
+    yield
+
+
+app = FastAPI(title="TimeManager AI API", version="0.1.0", lifespan=_lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -136,7 +146,8 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
             parsed = parse_schedule_text(raw, backend=None)
             backend = None
 
-    controller = TimeManagerController(nlg_backend=backend)
+    # Use deterministic Vietnamese explanation (fast, zero second-pass LLM latency)
+    controller = TimeManagerController(nlg_backend=None)
     resp = controller.analyze_and_propose(
         student_id=req.student_id,
         events=parsed,
@@ -179,7 +190,8 @@ async def analyze_image(
     finally:
         tmp_path.unlink(missing_ok=True)
 
-    controller = TimeManagerController(nlg_backend=backend)
+    # Use deterministic Vietnamese explanation (fast, zero second-pass LLM latency)
+    controller = TimeManagerController(nlg_backend=None)
     resp = controller.analyze_and_propose(
         student_id=student_id,
         events=parsed,

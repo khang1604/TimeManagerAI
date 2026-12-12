@@ -6,3 +6,4 @@ bitsandbytes>=0.44.0
 easyocr>=1.7.1
 pillow>=10.4.0
 qwen-vl-utils>=0.0.8
+psycopg2-binary>=2.9.9
