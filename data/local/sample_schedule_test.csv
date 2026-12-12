@@ -1,0 +1,5 @@
+event_id,student_id,title,event_type,start_at,end_at,difficulty,location_id,is_fixed,priority,source,status
+EVT_001,SV001,Trí tuệ nhân tạo,study,2026-12-07T07:30:00+07:00,2026-12-07T11:30:00+07:00,5,Campus,true,1,csv_sample,confirmed
+EVT_002,SV001,Ca phục vụ sáng,work,2026-12-07T11:30:00+07:00,2026-12-07T15:30:00+07:00,,Store_Q1,false,2,csv_sample,draft
+EVT_003,SV001,Cơ sở dữ liệu,study,2026-12-08T08:00:00+07:00,2026-12-08T10:30:00+07:00,3,Campus,true,1,csv_sample,confirmed
+EVT_004,SV001,Ca tối cửa hàng,work,2026-12-08T18:00:00+07:00,2026-12-08T22:00:00+07:00,,Store_Q1,false,3,csv_sample,draft

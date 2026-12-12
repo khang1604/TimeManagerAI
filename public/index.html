@@ -26,44 +26,48 @@
     </div>
   </header>
 
-  <main class="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+  <main class="flex-1 max-w-[1560px] w-full mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
     <!-- Chat Column -->
-    <section class="lg:col-span-5 flex flex-col bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden h-[78vh]">
+    <section class="lg:col-span-6 flex flex-col bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden h-[84vh]">
       <div class="px-4 py-3 border-b border-slate-800 flex flex-wrap gap-2">
         <button data-preset="1130" class="preset-btn text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700">Kiểm tra trùng ca</button>
         <button data-preset="tc07" class="preset-btn text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700">Ca thiếu địa điểm</button>
         <button data-preset="tc08" class="preset-btn text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700">Ca làm qua đêm</button>
       </div>
 
-      <div id="chatBox" class="flex-1 overflow-y-auto p-4 space-y-3 text-sm">
+      <div id="chatBox" class="flex-1 overflow-y-auto overflow-x-hidden p-4 space-y-3 text-sm">
         <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-3">
           <p class="font-semibold text-sky-400 mb-1">Trợ lý TimeManager AI</p>
-          <p class="text-slate-300">Nhập lịch học/ca làm bằng tiếng Việt hoặc tải ảnh bảng phân ca để phân tích xung đột và dự báo quá tải.</p>
+          <p class="text-slate-300">Nhập lịch học/ca làm bằng tiếng Việt, dán CSV, hoặc tải ảnh bảng phân ca để phân tích xung đột và dự báo quá tải.</p>
         </div>
       </div>
 
       <form id="chatForm" class="p-3 border-t border-slate-800 bg-slate-900 space-y-2">
-        <div class="flex items-center gap-2 text-xs text-slate-400">
+        <div class="flex flex-wrap items-center gap-2 text-xs text-slate-400">
           <label class="cursor-pointer inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700 text-slate-200">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
             <span>Ảnh bảng ca</span>
             <input id="imageInput" type="file" accept="image/*" class="hidden" />
+          </label>
+          <label class="cursor-pointer inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700 text-slate-200">
+            <span>Tải CSV</span>
+            <input id="csvInput" type="file" accept=".csv" class="hidden" />
           </label>
           <input id="personInput" type="text" value="An" placeholder="Tên trong bảng" class="w-28 bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-slate-200" />
           <label class="inline-flex items-center gap-1">
             <input id="altCheck" type="checkbox" checked class="accent-sky-500" /> Ca thay thế 13:00
           </label>
         </div>
-        <div class="flex gap-2">
-          <input id="textInput" type="text" placeholder="Vd: SV001 học AI 07:30-11:30 tại Campus, ca làm 11:30-15:30 tại Store_Q1..."
-            class="flex-1 rounded-xl bg-slate-800 border border-slate-700 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500" />
-          <button type="submit" class="rounded-xl bg-sky-600 hover:bg-sky-500 px-4 py-2 text-sm font-semibold">Gửi</button>
+        <div class="flex gap-2 items-end">
+          <textarea id="textInput" rows="2" placeholder="Nhập lịch học/ca làm (Enter để gửi, Shift+Enter xuống dòng)..."
+            class="flex-1 rounded-xl bg-slate-800 border border-slate-700 px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-sky-500"></textarea>
+          <button type="submit" class="rounded-xl bg-sky-600 hover:bg-sky-500 px-5 py-2.5 text-sm font-semibold">Gửi</button>
         </div>
       </form>
     </section>
 
     <!-- Results Column -->
-    <section class="lg:col-span-7 space-y-4">
+    <section class="lg:col-span-6 space-y-4">
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
           <h2 class="text-sm font-semibold text-slate-300 mb-2">Lịch hiện tại</h2>
@@ -133,14 +137,18 @@
     };
     checkBackend();
 
-    function addMsg(role, text) {
+    function addMsg(role, text, id = '') {
       const div = document.createElement('div');
+      if (id) div.id = id;
       div.className = role === 'user'
-        ? 'bg-sky-950/60 border border-sky-800 rounded-xl p-3 ml-8'
-        : 'bg-slate-800/80 border border-slate-700 rounded-xl p-3 mr-4 whitespace-pre-wrap';
-      div.innerHTML = `<p class="font-semibold ${role === 'user' ? 'text-sky-300' : 'text-emerald-400'} mb-1">${role === 'user' ? 'Bạn' : 'TimeManager AI'}</p><div>${text}</div>`;
+        ? 'bg-sky-950/60 border border-sky-800 rounded-xl p-3 ml-6 break-words whitespace-pre-wrap'
+        : 'bg-slate-800/80 border border-slate-700 rounded-xl p-3 mr-4 break-words whitespace-pre-wrap';
+      const label = role === 'user' ? 'Bạn' : 'TimeManager AI';
+      const color = role === 'user' ? 'text-sky-300' : 'text-emerald-400';
+      div.innerHTML = `<p class="font-semibold ${color} mb-1">${label}</p><div class="break-all sm:break-words">${text}</div>`;
       chatBox.appendChild(div);
       chatBox.scrollTop = chatBox.scrollHeight;
+      return div;
     }
 
     function renderEvents(elId, events) {
@@ -201,6 +209,7 @@
 
     async function handleSend(text) {
       addMsg('user', text);
+      const loadingEl = addMsg('assistant', 'Đang phân tích lịch và tính toán đề xuất...', 'loadingMsg');
       const url = backendInput.value.trim().replace(/\/$/, '');
       const includeAlt = document.getElementById('altCheck').checked;
       if (url) {
@@ -210,11 +219,30 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ text, student_id: 'SV001', include_alt: includeAlt, use_gpu: true })
           });
-          if (res.ok) { renderResult(await res.json()); return; }
+          if (res.ok) {
+            loadingEl.remove();
+            renderResult(await res.json());
+            return;
+          }
         } catch {}
       }
+      loadingEl.remove();
       renderResult(offlineFallbackResponse(text, includeAlt));
     }
+
+    document.getElementById('textInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        document.getElementById('chatForm').requestSubmit();
+      }
+    });
+
+    document.getElementById('csvInput').onchange = async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const csvText = await file.text();
+      handleSend(csvText);
+    };
 
     document.getElementById('chatForm').onsubmit = (e) => {
       e.preventDefault();

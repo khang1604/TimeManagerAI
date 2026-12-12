@@ -103,9 +103,38 @@ def health() -> dict[str, Any]:
 
 @app.post("/api/analyze-text")
 def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
-    """Analyze Vietnamese schedule text with Hybrid AI pipeline."""
-    backend = _get_qwen() if req.use_gpu else None
-    parsed = parse_schedule_text(req.text, backend=backend)
+    """Analyze Vietnamese schedule text or pasted CSV with Hybrid AI pipeline."""
+    import csv
+    import io
+
+    raw = req.text.strip()
+    parsed: list[ScheduleEvent] = []
+
+    if raw.lower().startswith("event_id,"):
+        reader = csv.DictReader(io.StringIO(raw))
+        for row in reader:
+            cleaned = {k: (None if v == "" else v) for k, v in row.items()}
+            if "difficulty" in cleaned and cleaned["difficulty"] is not None:
+                cleaned["difficulty"] = int(cleaned["difficulty"])
+            if "priority" in cleaned and cleaned["priority"] is not None:
+                cleaned["priority"] = int(cleaned["priority"])
+            if "is_fixed" in cleaned and isinstance(cleaned["is_fixed"], str):
+                cleaned["is_fixed"] = cleaned["is_fixed"].lower() == "true"
+            parsed.append(ScheduleEvent.model_validate(cleaned))
+        backend = _get_qwen() if req.use_gpu else None
+    else:
+        backend = _get_qwen() if req.use_gpu else None
+        prompt = (
+            "Trích xuất thành JSON array theo schema ScheduleEvent (các trường: event_id, student_id, title, "
+            "event_type ['study'|'work'|'personal'], start_at, end_at ISO-8601 +07:00 ngày 2026-12-07, "
+            "difficulty 1-5 hoặc null, location_id hoặc null, is_fixed, priority 1-5, source='qwen3_4b', "
+            f"status='confirmed'|'draft', mặc định student_id='{req.student_id}'): {raw}"
+        )
+        try:
+            parsed = parse_schedule_text(prompt if backend else raw, backend=backend)
+        except Exception:
+            parsed = parse_schedule_text(raw, backend=None)
+
     controller = TimeManagerController(nlg_backend=backend)
     resp = controller.analyze_and_propose(
         student_id=req.student_id,
