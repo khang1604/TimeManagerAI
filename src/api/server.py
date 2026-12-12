@@ -107,7 +107,7 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
     import csv
     import io
 
-    raw = req.text.strip()
+    raw = req.text.lstrip("\ufeff").strip()
     parsed: list[ScheduleEvent] = []
 
     if raw.lower().startswith("event_id,"):
@@ -134,6 +134,7 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
             parsed = parse_schedule_text(prompt if backend else raw, backend=backend)
         except Exception:
             parsed = parse_schedule_text(raw, backend=None)
+            backend = None
 
     controller = TimeManagerController(nlg_backend=backend)
     resp = controller.analyze_and_propose(
@@ -154,9 +155,18 @@ async def analyze_image(
     use_gpu: bool = Form(True),
 ) -> dict[str, Any]:
     """Analyze uploaded shift-table image via vision_parser Adapter."""
-    suffix = Path(file.filename or "upload.png").suffix or ".png"
+    suffix = (Path(file.filename or "upload.png").suffix or ".png").lower()
+    if suffix not in {".png", ".jpg", ".jpeg"}:
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=400, detail="Unsupported image format. Use PNG or JPG.")
+    content = await file.read()
+    if len(content) > 5 * 1024 * 1024:
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=413, detail="Image exceeds 5 MB limit.")
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        tmp.write(await file.read())
+        tmp.write(content)
         tmp_path = Path(tmp.name)
     try:
         if use_gpu:

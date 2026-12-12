@@ -137,6 +137,10 @@
     };
     checkBackend();
 
+    function escapeHtml(str) {
+      return String(str ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+
     function addMsg(role, text, id = '') {
       const div = document.createElement('div');
       if (id) div.id = id;
@@ -145,7 +149,7 @@
         : 'bg-slate-800/80 border border-slate-700 rounded-xl p-3 mr-4 break-words whitespace-pre-wrap';
       const label = role === 'user' ? 'Bạn' : 'TimeManager AI';
       const color = role === 'user' ? 'text-sky-300' : 'text-emerald-400';
-      div.innerHTML = `<p class="font-semibold ${color} mb-1">${label}</p><div class="break-all sm:break-words">${text}</div>`;
+      div.innerHTML = `<p class="font-semibold ${color} mb-1">${label}</p><div class="break-all sm:break-words">${escapeHtml(text)}</div>`;
       chatBox.appendChild(div);
       chatBox.scrollTop = chatBox.scrollHeight;
       return div;
@@ -155,7 +159,7 @@
       const el = document.getElementById(elId);
       if (!events || !events.length) { el.textContent = 'Không có sự kiện.'; return; }
       el.innerHTML = '<table class="w-full text-left border-collapse"><thead><tr class="border-b border-slate-700 text-slate-400"><th class="py-1">Sự kiện</th><th>Giờ</th><th>Địa điểm</th></tr></thead><tbody>' +
-        events.map(e => `<tr class="border-b border-slate-800"><td class="py-1 font-medium text-slate-200">${e.title}</td><td>${e.start_at.slice(11,16)}–${e.end_at.slice(11,16)}</td><td>${e.location_id || 'Chưa rõ'}</td></tr>`).join('') +
+        events.map(e => `<tr class="border-b border-slate-800"><td class="py-1 font-medium text-slate-200">${escapeHtml(e.title)}</td><td>${escapeHtml(e.start_at.slice(11,16))}–${escapeHtml(e.end_at.slice(11,16))}</td><td>${escapeHtml(e.location_id || 'Chưa rõ')}</td></tr>`).join('') +
         '</tbody></table>';
     }
 
@@ -186,13 +190,19 @@
 
     function offlineFallbackResponse(text, includeAlt) {
       const is1130 = text.includes('07:30') && text.includes('11:30');
+      const isOvernight = text.includes('22:00') || text.includes('02:00');
       const isMissingLoc = !text.includes('Campus') && !text.includes('Store');
-      const before = isMissingLoc
-        ? [{ title: 'Ca làm', start_at: '2026-12-07T13:00:00+07:00', end_at: '2026-12-07T17:00:00+07:00', location_id: null }]
-        : [
-            { title: 'Môn AI (nặng)', start_at: '2026-12-07T07:30:00+07:00', end_at: '2026-12-07T11:30:00+07:00', location_id: 'Campus' },
-            { title: 'Ca ban đầu', start_at: '2026-12-07T11:30:00+07:00', end_at: '2026-12-07T15:30:00+07:00', location_id: 'Store_Q1' }
-          ];
+      let before;
+      if (isOvernight) {
+        before = [{ title: 'Ca đêm', start_at: '2026-12-07T22:00:00+07:00', end_at: '2026-12-08T02:00:00+07:00', location_id: 'Store_Q1' }];
+      } else if (isMissingLoc) {
+        before = [{ title: 'Ca làm', start_at: '2026-12-07T13:00:00+07:00', end_at: '2026-12-07T17:00:00+07:00', location_id: null }];
+      } else {
+        before = [
+          { title: 'Môn AI (nặng)', start_at: '2026-12-07T07:30:00+07:00', end_at: '2026-12-07T11:30:00+07:00', location_id: 'Campus' },
+          { title: 'Ca ban đầu', start_at: '2026-12-07T11:30:00+07:00', end_at: '2026-12-07T15:30:00+07:00', location_id: 'Store_Q1' }
+        ];
+      }
       const proposed = (is1130 && includeAlt)
         ? [before[0], { title: 'Ca thay thế', start_at: '2026-12-07T13:00:00+07:00', end_at: '2026-12-07T17:00:00+07:00', location_id: 'Store_Q1' }]
         : before;
@@ -203,7 +213,9 @@
           ? [{ rule_id: 'R07', conclusion: 'Thiếu địa điểm', message: 'Thiếu địa điểm để tính thời gian di chuyển.' }]
           : (is1130 ? [{ rule_id: 'R03', conclusion: 'Thiếu thời gian di chuyển', message: 'Đệm 0 phút nhỏ hơn thời gian di chuyển (20 phút) và nghỉ ngơi (60 phút).' }] : []),
         overload_before: { top_shap_factors: [{ feature: 'Thời gian nghỉ thiếu', shap_value: 0.42 }, { feature: 'Tỷ trọng môn nặng', shap_value: 0.28 }, { feature: 'Tổng giờ 3 ngày', shap_value: 0.19 }] },
-        explanation_vi: `Đã phân tích lịch của bạn.${is1130 && includeAlt ? ' Đề xuất đổi sang ca 13:00–17:00 để đảm bảo đủ thời gian di chuyển và nghỉ ngơi.' : ''} Bạn có muốn lưu lịch này không?`
+        explanation_vi: isOvernight
+          ? 'Ca đêm 22:00–02:00 qua nửa đêm hợp lệ, không phát hiện xung đột cứng.'
+          : `Đã phân tích lịch của bạn.${is1130 && includeAlt ? ' Đề xuất đổi sang ca 13:00–17:00 để đảm bảo đủ thời gian di chuyển và nghỉ ngơi.' : ''} Bạn có muốn lưu lịch này không?`
       };
     }
 
@@ -241,6 +253,7 @@
       const file = e.target.files[0];
       if (!file) return;
       const csvText = await file.text();
+      e.target.value = '';
       handleSend(csvText);
     };
 
@@ -264,35 +277,47 @@
     document.getElementById('imageInput').onchange = async (e) => {
       const file = e.target.files[0];
       if (!file) return;
+      e.target.value = '';
       addMsg('user', `[Upload ảnh bảng phân ca: ${file.name}]`);
+      const loadingEl = addMsg('assistant', 'Đang đọc ảnh bảng phân ca và phân tích...', 'loadingImg');
       const url = backendInput.value.trim().replace(/\/$/, '');
-      if (!url) {
-        renderResult(offlineFallbackResponse('07:30-11:30 Campus, 11:30-15:30 Store_Q1', document.getElementById('altCheck').checked));
-        return;
+      if (url) {
+        try {
+          const fd = new FormData();
+          fd.append('file', file);
+          fd.append('target_person', document.getElementById('personInput').value || 'An');
+          fd.append('student_id', 'SV001');
+          fd.append('include_alt', document.getElementById('altCheck').checked);
+          fd.append('use_gpu', 'true');
+          const res = await fetch(`${url}/api/analyze-image`, { method: 'POST', body: fd });
+          if (res.ok) {
+            loadingEl.remove();
+            renderResult(await res.json());
+            return;
+          }
+        } catch {}
       }
-      const fd = new FormData();
-      fd.append('file', file);
-      fd.append('target_person', document.getElementById('personInput').value || 'An');
-      fd.append('student_id', 'SV001');
-      fd.append('include_alt', document.getElementById('altCheck').checked);
-      fd.append('use_gpu', 'true');
-      const res = await fetch(`${url}/api/analyze-image`, { method: 'POST', body: fd });
-      if (res.ok) renderResult(await res.json());
+      loadingEl.remove();
+      renderResult(offlineFallbackResponse('07:30-11:30 Campus, 11:30-15:30 Store_Q1', document.getElementById('altCheck').checked));
     };
 
     document.getElementById('confirmBtn').onclick = async () => {
       const url = backendInput.value.trim().replace(/\/$/, '');
       if (url) {
-        const res = await fetch(`${url}/api/confirm`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ events: lastProposed })
-        });
-        if (res.ok) {
-          const d = await res.json();
-          document.getElementById('confirmMsg').textContent = `Đã lưu ${d.saved} sự kiện thành công!`;
+        try {
+          const res = await fetch(`${url}/api/confirm`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ events: lastProposed })
+          });
+          if (res.ok) {
+            const d = await res.json();
+            document.getElementById('confirmMsg').textContent = `Đã lưu ${d.saved} sự kiện thành công!`;
+            return;
+          }
+          document.getElementById('confirmMsg').textContent = 'Lỗi lưu lịch lên máy chủ.';
           return;
-        }
+        } catch {}
       }
       document.getElementById('confirmMsg').textContent = `Đã xác nhận lưu ${lastProposed.length} sự kiện.`;
     };

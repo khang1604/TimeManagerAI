@@ -77,7 +77,7 @@ class TimeManagerController:
         feats = extract_weekly_features(events, travel_lookup=self.travel_lookup)
         row_df = pd.DataFrame([feats])[WEEKLY_FEATURE_COLUMNS]
         probs = model.predict_proba(row_df)[0]
-        pred_cls = int(probs.argmax())
+        pred_cls = 2 if float(probs[2]) >= 0.30 else int(probs[:2].argmax())
         shap_top = explain_instance_shap(model, row_df, predicted_class=pred_cls, top_k=3)
         return OverloadPrediction(
             student_id=student_id,

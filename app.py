@@ -89,6 +89,8 @@ def main() -> None:
         st.session_state.last_response = None
     if "last_events" not in st.session_state:
         st.session_state.last_events = []
+    if "last_upload_key" not in st.session_state:
+        st.session_state.last_upload_key = None
 
     with st.sidebar:
         st.header("Cấu hình Hệ thống")
@@ -118,7 +120,12 @@ def main() -> None:
     user_prompt = st.chat_input("Nhập lịch học / ca làm bằng tiếng Việt...")
     active_text = preset or user_prompt
 
-    if active_text or uploaded_img is not None or uploaded_csv is not None:
+    img_key = f"img:{uploaded_img.name}:{uploaded_img.size}" if uploaded_img is not None else None
+    csv_key = f"csv:{uploaded_csv.name}:{uploaded_csv.size}" if uploaded_csv is not None else None
+    new_img = uploaded_img is not None and img_key != st.session_state.last_upload_key
+    new_csv = uploaded_csv is not None and csv_key != st.session_state.last_upload_key
+
+    if active_text or new_img or new_csv:
         text_backend = _load_qwen_backend() if use_gpu else None
         controller = TimeManagerController(nlg_backend=text_backend)
         parsed_events: list[ScheduleEvent] = []
@@ -126,20 +133,25 @@ def main() -> None:
 
         if active_text:
             parsed_events = parse_schedule_text(active_text, backend=text_backend)
-        elif uploaded_img is not None:
+        elif new_img and uploaded_img is not None:
+            st.session_state.last_upload_key = img_key
             display_user = f"[Upload ảnh bảng phân ca: {uploaded_img.name}] (Lọc nhân viên: {target_person})"
             if use_gpu:
                 with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as tmp:
                     tmp.write(uploaded_img.read())
                     tmp_path = Path(tmp.name)
-                res = _load_vision_adapter().parse_image(tmp_path, target_person=target_person, student_id=student_id)
-                parsed_events = res.events
+                try:
+                    res = _load_vision_adapter().parse_image(tmp_path, target_person=target_person, student_id=student_id)
+                    parsed_events = res.events
+                finally:
+                    tmp_path.unlink(missing_ok=True)
             else:
                 parsed_events = parse_schedule_text(
                     f"{student_id}: ca làm 13:00-17:00 tại Store_Q1",
                     backend=None,
                 )
-        elif uploaded_csv is not None:
+        elif new_csv and uploaded_csv is not None:
+            st.session_state.last_upload_key = csv_key
             display_user = f"[Upload CSV: {uploaded_csv.name}]"
             df_csv = pd.read_csv(uploaded_csv)
             for row in df_csv.to_dict(orient="records"):

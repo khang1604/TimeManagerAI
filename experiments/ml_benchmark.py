@@ -31,7 +31,11 @@ def run_ml_benchmark() -> pd.DataFrame:
         t0 = time.perf_counter()
         model.fit(x_train, y_train)
         train_sec = time.perf_counter() - t0
-        preds = model.predict(x_test)
+        if name == "XGBoost":
+            probs = model.predict_proba(x_test)
+            preds = np.where(probs[:, 2] >= 0.30, 2, np.argmax(probs[:, :2], axis=1))
+        else:
+            preds = model.predict(x_test)
 
         acc = accuracy_score(y_test, preds)
         macro_f1 = f1_score(y_test, preds, average="macro", zero_division=0)
