@@ -123,12 +123,26 @@
       renderEvents('savedTable', saved);
     }
 
-    document.getElementById('clearSavedBtn').onclick = () => {
+    async function syncSavedFromNeon() {
+      try {
+        const res = await fetch('/api/schedule?student_id=SV001');
+        if (res.ok) {
+          const d = await res.json();
+          if (Array.isArray(d.events)) {
+            localStorage.setItem('tm_saved_schedule', JSON.stringify(d.events));
+          }
+        }
+      } catch {}
+      renderSavedSchedule();
+    }
+
+    document.getElementById('clearSavedBtn').onclick = async () => {
       localStorage.removeItem('tm_saved_schedule');
+      try { await fetch('/api/schedule?student_id=SV001', { method: 'DELETE' }); } catch {}
       renderSavedSchedule();
       document.getElementById('confirmMsg').textContent = 'Đã xóa toàn bộ lịch đã lưu.';
     };
-    renderSavedSchedule();
+    syncSavedFromNeon();
 
     const DEFAULT_BACKEND_URL = 'https://debatable-jawline-undivided.ngrok-free.dev';
     const savedUrl = localStorage.getItem('tm_backend_url') || '';
@@ -457,9 +471,25 @@
     };
 
     document.getElementById('confirmBtn').onclick = async () => {
-      const cleanToSave = lastProposed.map(({ is_saved, ...rest }) => rest);
+      const cleanToSave = lastProposed.map(({ is_saved, ...rest }, idx) => ({
+        ...rest,
+        event_id: rest.event_id || `EVT_${rest.start_at.slice(11, 16).replace(':', '')}_${idx + 1}`,
+      }));
       localStorage.setItem('tm_saved_schedule', JSON.stringify(cleanToSave));
       renderSavedSchedule();
+
+      try {
+        const dbRes = await fetch('/api/schedule', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ student_id: 'SV001', events: cleanToSave }),
+        });
+        if (dbRes.ok) {
+          const d = await dbRes.json();
+          document.getElementById('confirmMsg').textContent = `Đã lưu ${d.saved} sự kiện vào cơ sở dữ liệu.`;
+          return;
+        }
+      } catch {}
 
       const url = backendInput.value.trim().replace(/\/$/, '');
       if (url) {
