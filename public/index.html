@@ -170,6 +170,7 @@
       renderEvents('afterTable', data.proposed_events);
       lastProposed = data.proposed_events || [];
       document.getElementById('confirmBtn').disabled = lastProposed.length === 0;
+      document.getElementById('confirmMsg').textContent = 'Kiểm tra lại lịch đề xuất trước khi lưu.';
 
       const vEl = document.getElementById('violationsList');
       vEl.innerHTML = (data.violations && data.violations.length)
@@ -210,8 +211,8 @@
           }
         });
       } else {
-        // 2. Parse any HH:MM-HH:MM segments from Vietnamese text
-        const segments = trimmed.split(/[,;\n]+/).filter(Boolean);
+        // 2. Parse any HH:MM-HH:MM segments from Vietnamese text (do not split inside parentheses)
+        const segments = trimmed.split(/,(?![^()]*\))|[;\n]+/).filter(Boolean);
         const timeRe = /(\d{1,2})[:h](\d{2})\s*[-–đến]+\s*(\d{1,2})[:h](\d{2})/;
         segments.forEach((seg, idx) => {
           const m = seg.match(timeRe);
@@ -278,22 +279,36 @@
         }
       }
 
+      const totalHours = events.reduce((acc, e) => acc + (toMin(e.end_at) - toMin(e.start_at)) / 60, 0);
+      if (totalHours >= 10) {
+        violations.push({ rule_id: 'R05', conclusion: 'Tải ngày cao', message: `Tổng thời gian hoạt động trong ngày đạt ${totalHours.toFixed(1)} giờ (>= 10 giờ).` });
+      }
+
       const proposed = events.map(e => ({ ...e }));
+      let appliedAlt = false;
       if (needsReschedule && includeAlt) {
         const idx = proposed.findIndex(e => e.event_type === 'work');
         if (idx >= 0) {
-          proposed[idx] = {
-            ...proposed[idx],
-            title: 'Ca thay thế (đề xuất)',
-            start_at: '2026-12-07T13:00:00+07:00',
-            end_at: '2026-12-07T17:00:00+07:00',
-            location_id: proposed[idx].location_id || 'Store_Q1',
-          };
+          const altStart = toMin('2026-12-07T13:00:00+07:00');
+          const altEnd = toMin('2026-12-07T17:00:00+07:00');
+          const altOverlaps = proposed.some((ev, i) => i !== idx && toMin(ev.start_at) < altEnd && altStart < toMin(ev.end_at));
+          if (!altOverlaps) {
+            proposed[idx] = {
+              ...proposed[idx],
+              title: 'Ca thay thế (đề xuất)',
+              start_at: '2026-12-07T13:00:00+07:00',
+              end_at: '2026-12-07T17:00:00+07:00',
+              location_id: proposed[idx].location_id || 'Store_Q1',
+            };
+            appliedAlt = true;
+          } else {
+            violations.push({ rule_id: 'R06', conclusion: 'Chưa có ca trống phù hợp', message: 'Ca thay thế 13:00–17:00 trùng với sự kiện khác trong ngày.' });
+          }
         }
       }
 
       const summary = violations.length
-        ? `Phát hiện ${violations.length} lưu ý/xung đột.${needsReschedule && includeAlt ? ' Đã đề xuất chuyển sang ca thay thế 13:00–17:00.' : ''}`
+        ? `Phát hiện ${violations.length} lưu ý/xung đột.${appliedAlt ? ' Đã đề xuất chuyển sang ca thay thế 13:00–17:00.' : ''}`
         : 'Lịch hợp lệ, không phát hiện xung đột cứng hay thiếu thời gian nghỉ.';
       return {
         before_events: events,
@@ -337,7 +352,11 @@
     document.getElementById('textInput').addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
-        document.getElementById('chatForm').requestSubmit();
+        const form = document.getElementById('chatForm');
+        const txt = e.target.value.trim();
+        if (!txt) return;
+        e.target.value = '';
+        handleSend(txt);
       }
     });
 

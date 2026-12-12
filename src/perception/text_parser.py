@@ -107,7 +107,7 @@ class RuleFallbackTextBackend:
         base_day = datetime.strptime(self.default_date, "%Y-%m-%d").replace(tzinfo=TZ_VN)
 
         events: list[dict[str, Any]] = []
-        for idx, segment in enumerate(re.split(r"[,;\n]+", prompt), start=1):
+        for idx, segment in enumerate(re.split(r",(?![^()]*\))|[;\n]+", prompt), start=1):
             match = self._TIME_RANGE_RE.search(segment)
             if not match:
                 continue
@@ -122,6 +122,8 @@ class RuleFallbackTextBackend:
             is_work = any(kw in lower for kw in ("làm", "ca ", "shift", "part-time"))
             event_type = "work" if is_work else "study"
             difficulty = 5 if ("nặng" in lower or "khó" in lower) else None
+            loc_match = re.search(r"(?:tại|ở)\s+([A-Za-z0-9_]+)", segment, re.IGNORECASE)
+            location_id = loc_match.group(1) if loc_match else None
             events.append(
                 {
                     "event_id": f"TXT_{idx:03d}",
@@ -131,7 +133,7 @@ class RuleFallbackTextBackend:
                     "start_at": start_dt.isoformat(),
                     "end_at": end_dt.isoformat(),
                     "difficulty": difficulty,
-                    "location_id": "Store_Q1" if is_work else "Campus_Main",
+                    "location_id": location_id,
                     "is_fixed": not is_work,
                     "priority": 1 if not is_work else 3,
                     "source": "text_parser",
