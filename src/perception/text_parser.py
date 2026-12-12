@@ -71,13 +71,22 @@ class QwenTextBackend:
         generated = output_ids[0][inputs.input_ids.shape[1] :]
         return self._tokenizer.decode(generated, skip_special_tokens=True).strip()
 
-    def generate_text(self, system_prompt: str, user_prompt: str) -> str:
-        """Run non-thinking inference for Vietnamese NLG explanation."""
+    def generate_text(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        history: list[dict[str, str]] | None = None,
+    ) -> str:
+        """Run non-thinking inference for natural multi-turn Vietnamese NLG/chat."""
         self._ensure_loaded()
-        messages = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ]
+        messages = [{"role": "system", "content": system_prompt}]
+        if history:
+            for msg in history[-8:]:
+                role = msg.get("role")
+                content = msg.get("content")
+                if role in ("user", "assistant") and content:
+                    messages.append({"role": role, "content": content})
+        messages.append({"role": "user", "content": user_prompt})
         text = self._tokenizer.apply_chat_template(
             messages,
             tokenize=False,
@@ -85,7 +94,13 @@ class QwenTextBackend:
             enable_thinking=False,
         )
         inputs = self._tokenizer([text], return_tensors="pt").to(self._model.device)
-        output_ids = self._model.generate(**inputs, max_new_tokens=512, do_sample=False)
+        output_ids = self._model.generate(
+            **inputs,
+            max_new_tokens=256,
+            do_sample=True,
+            temperature=0.6,
+            top_p=0.9,
+        )
         generated = output_ids[0][inputs.input_ids.shape[1] :]
         return self._tokenizer.decode(generated, skip_special_tokens=True).strip()
 

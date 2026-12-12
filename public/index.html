@@ -111,6 +111,7 @@
     const chatBox = document.getElementById('chatBox');
     let lastProposed = [];
     let shapChartInstance = null;
+    const chatHistory = [];
 
     function getSavedSchedule() {
       try { return JSON.parse(localStorage.getItem('tm_saved_schedule') || '[]'); } catch { return []; }
@@ -205,6 +206,7 @@
     }
 
     function renderResult(data) {
+      chatHistory.push({ role: 'assistant', content: data.explanation_vi });
       addMsg('assistant', data.explanation_vi);
       if (data.is_chat) return;
       renderEvents('beforeTable', data.before_events);
@@ -379,7 +381,9 @@
 
     async function handleSend(text) {
       addMsg('user', text);
-      const loadingEl = addMsg('assistant', 'Đang phân tích lịch và tính toán đề xuất...', 'loadingMsg');
+      const historyPayload = chatHistory.slice(-8);
+      chatHistory.push({ role: 'user', content: text });
+      const loadingEl = addMsg('assistant', 'Đang xử lý...', 'loadingMsg');
       const url = backendInput.value.trim().replace(/\/$/, '');
       const includeAlt = document.getElementById('altCheck').checked;
       if (url) {
@@ -387,7 +391,7 @@
           const res = await fetch(`${url}/api/analyze-text`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': 'true' },
-            body: JSON.stringify({ text, student_id: 'SV001', include_alt: includeAlt, use_gpu: true }),
+            body: JSON.stringify({ text, student_id: 'SV001', include_alt: includeAlt, use_gpu: true, history: historyPayload }),
             signal: AbortSignal.timeout(60000),
           });
           if (res.ok) {

@@ -86,6 +86,7 @@ class AnalyzeTextRequest(BaseModel):
     student_id: str = "SV001"
     include_alt: bool = True
     use_gpu: bool = True
+    history: list[dict[str, str]] = []
 
 
 class ConfirmRequest(BaseModel):
@@ -136,9 +137,10 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
         ) or "chưa có sự kiện nào"
         if backend is not None and hasattr(backend, "generate_text"):
             reply = backend.generate_text(
-                "Bạn là trợ lý TimeManager AI thân thiện, trả lời tiếng Việt ngắn gọn, rõ ràng. "
-                "Nhiệm vụ: giải đáp về xếp lịch học – ca làm, cảnh báo quá tải, và hướng dẫn người dùng nhập giờ học/làm.",
-                f"Lịch đã lưu hiện tại của {req.student_id}: {saved_summary}.\nNgười dùng hỏi: {raw}",
+                "Bạn là trợ lý TimeManager AI thân thiện, tự nhiên, xưng 'mình' hoặc 'tôi' với sinh viên, "
+                "trả lời tiếng Việt ngắn gọn và hữu ích. Nếu người dùng hỏi về lịch, hãy dựa vào lịch đã lưu bên dưới.",
+                f"Lịch đã lưu hiện tại của {req.student_id}: {saved_summary}.\nTin nhắn hiện tại: {raw}",
+                history=req.history,
             )
         else:
             reply = (
