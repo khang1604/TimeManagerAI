@@ -387,7 +387,7 @@
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': 'true' },
             body: JSON.stringify({ text, student_id: 'SV001', include_alt: includeAlt, use_gpu: true }),
-            signal: AbortSignal.timeout(25000),
+            signal: AbortSignal.timeout(60000),
           });
           if (res.ok) {
             loadingEl.remove();

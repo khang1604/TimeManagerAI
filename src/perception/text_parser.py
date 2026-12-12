@@ -54,8 +54,8 @@ class QwenTextBackend:
             {
                 "role": "system",
                 "content": (
-                    "Bạn là bộ trích xuất lịch sang JSON chuẩn. Chỉ trả về JSON array hợp lệ, "
-                    "không thêm markdown hay giải thích."
+                    "Bạn là bộ trích xuất lịch sang JSON chuẩn. Chỉ trả về JSON array nhỏ gọn trên 1 dòng, "
+                    "không xuống dòng thừa, không markdown hay giải thích."
                 ),
             },
             {"role": "user", "content": prompt},
@@ -67,7 +67,7 @@ class QwenTextBackend:
             enable_thinking=False,
         )
         inputs = self._tokenizer([text], return_tensors="pt").to(self._model.device)
-        output_ids = self._model.generate(**inputs, max_new_tokens=1024, do_sample=False)
+        output_ids = self._model.generate(**inputs, max_new_tokens=384, do_sample=False)
         generated = output_ids[0][inputs.input_ids.shape[1] :]
         return self._tokenizer.decode(generated, skip_special_tokens=True).strip()
 
