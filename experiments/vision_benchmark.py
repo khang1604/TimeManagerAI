@@ -26,6 +26,7 @@ def run_vision_benchmark(limit: int | None = None) -> dict[str, object]:
     valid_json_count = 0
     person_match_count = 0
     shift_count_match = 0
+    errors: list[str] = []
 
     for item in cases:
         img_path = CASE_DIR / item["image_file"]
@@ -41,7 +42,9 @@ def run_vision_benchmark(limit: int | None = None) -> dict[str, object]:
                 person_match_count += 1
             if len(res.events) == len(item["expected_shifts"]):
                 shift_count_match += 1
-        except Exception:
+        except Exception as exc:
+            if len(errors) < 3:
+                errors.append(f"{item['case_id']}: {type(exc).__name__}: {exc}")
             continue
 
     summary = {
@@ -50,6 +53,7 @@ def run_vision_benchmark(limit: int | None = None) -> dict[str, object]:
         "valid_json_rate": round(valid_json_count / max(1, total), 4),
         "person_match_rate": round(person_match_count / max(1, total), 4),
         "shift_count_match_rate": round(shift_count_match / max(1, total), 4),
+        "sample_errors": errors,
     }
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     OUT_PATH.write_text(json.dumps(summary, indent=2), encoding="utf-8")

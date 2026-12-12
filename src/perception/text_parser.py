@@ -146,7 +146,11 @@ def _strip_code_fences(raw: str) -> str:
     if cleaned.startswith("```"):
         cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
         cleaned = re.sub(r"\s*```$", "", cleaned)
-    return cleaned.strip()
+    cleaned = cleaned.strip()
+    arr_match = re.search(r"\[.*\]", cleaned, re.DOTALL)
+    if arr_match:
+        return arr_match.group(0)
+    return cleaned
 
 
 _BAD_TZ_RE = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+07:)[^\d\"]+")

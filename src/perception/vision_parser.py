@@ -58,7 +58,7 @@ class EasyOcrEngine:
             import easyocr
 
             self._reader = easyocr.Reader(list(self.languages), gpu=True)
-        results = self._reader.readtext(str(image_path), detail=0, paragraph=True)
+        results = self._reader.readtext(str(image_path), detail=0, paragraph=False)
         return [str(line).strip() for line in results if str(line).strip()]
 
 
