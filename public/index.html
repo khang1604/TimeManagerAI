@@ -206,6 +206,7 @@
 
     function renderResult(data) {
       addMsg('assistant', data.explanation_vi);
+      if (data.is_chat) return;
       renderEvents('beforeTable', data.before_events);
       renderEvents('afterTable', data.proposed_events);
       lastProposed = data.proposed_events || [];
@@ -280,15 +281,15 @@
         });
       }
 
-      if (!events.length) {
-        events.push({
-          title: 'Ca làm',
-          event_type: 'work',
-          start_at: '2026-12-07T13:00:00+07:00',
-          end_at: '2026-12-07T17:00:00+07:00',
-          difficulty: null,
-          location_id: null,
-        });
+      if (!events.length && !trimmed.toLowerCase().startsWith('event_id,')) {
+        const lower = trimmed.toLowerCase();
+        let reply = 'Chào bạn! Hãy nhập lịch học và ca làm kèm khung giờ (vd: "học AI 07:30-11:30 tại Campus, ca làm 11:30-15:30 tại Store_Q1") hoặc tải ảnh/CSV để tôi phân tích xung đột và đề xuất lịch tối ưu.';
+        if (lower.includes('tại sao') || lower.includes('vì sao') || lower.includes('đệm')) {
+          reply = 'Hệ thống yêu cầu tối thiểu 20 phút di chuyển giữa 2 địa điểm khác nhau và 45–60 phút nghỉ ngơi (60 phút sau môn học nặng). Nếu khoảng trống nhỏ hơn mức này, hệ thống sẽ cảnh báo và đề xuất ca thay thế phù hợp.';
+        } else if (lower.includes('làm được gì') || lower.includes('giúp gì') || lower.includes('chức năng')) {
+          reply = 'Tôi có thể: (1) Đọc lịch từ văn bản, ảnh bảng phân ca, CSV; (2) Phát hiện trùng lịch, thiếu thời gian di chuyển/nghỉ ngơi; (3) Đề xuất ca thay thế tối ưu; (4) Dự báo nguy cơ quá tải và lưu lịch vào cơ sở dữ liệu.';
+        }
+        return { is_chat: true, explanation_vi: reply };
       }
 
       // Merge with saved schedule so new events are checked against saved ones automatically

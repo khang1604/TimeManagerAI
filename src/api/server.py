@@ -111,13 +111,47 @@ def health() -> dict[str, Any]:
     return {"status": "ok", "gpu_default": os.getenv("TIMEMANAGER_USE_GPU", "1") == "1"}
 
 
+def _is_conversational_query(text: str) -> bool:
+    """Detect greetings or general questions without schedule time expressions."""
+    import re
+
+    has_time = bool(re.search(r"(\d{1,2}[:h]\d{0,2}|\d{1,2}\s*rưỡi|\d{1,2}\s*giờ|từ\s+\d|lúc\s+\d)", text, re.I))
+    has_csv = text.lstrip("\ufeff").strip().lower().startswith("event_id,")
+    return not has_time and not has_csv
+
+
 @app.post("/api/analyze-text")
 def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
-    """Analyze Vietnamese schedule text or pasted CSV with Hybrid AI pipeline."""
+    """Analyze Vietnamese schedule text, CSV, or conversational chat with Hybrid AI."""
     import csv
     import io
 
     raw = req.text.lstrip("\ufeff").strip()
+    backend = _get_qwen() if req.use_gpu else None
+
+    if _is_conversational_query(raw):
+        saved = ScheduleRepository().list_student_events(req.student_id)
+        saved_summary = ", ".join(
+            f"{e.title} ({e.start_at.strftime('%H:%M')}-{e.end_at.strftime('%H:%M')})" for e in saved
+        ) or "chưa có sự kiện nào"
+        if backend is not None and hasattr(backend, "generate_text"):
+            reply = backend.generate_text(
+                "Bạn là trợ lý TimeManager AI thân thiện, trả lời tiếng Việt ngắn gọn, rõ ràng. "
+                "Nhiệm vụ: giải đáp về xếp lịch học – ca làm, cảnh báo quá tải, và hướng dẫn người dùng nhập giờ học/làm.",
+                f"Lịch đã lưu hiện tại của {req.student_id}: {saved_summary}.\nNgười dùng hỏi: {raw}",
+            )
+        else:
+            reply = (
+                "Chào bạn! Tôi là trợ lý TimeManager AI. Bạn có thể nhập lịch học và ca làm bằng tiếng Việt "
+                "(vd: 'học AI 07:30-11:30 tại Campus, ca làm 11:30-15:30 tại Store_Q1'), tải ảnh bảng phân ca "
+                "hoặc file CSV để tôi kiểm tra xung đột, đề xuất ca thay thế và dự báo nguy cơ quá tải."
+            )
+        return {
+            "is_chat": True,
+            "student_id": req.student_id,
+            "explanation_vi": reply,
+        }
+
     parsed: list[ScheduleEvent] = []
 
     if raw.lower().startswith("event_id,"):
@@ -133,7 +167,6 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
             parsed.append(ScheduleEvent.model_validate(cleaned))
         backend = _get_qwen() if req.use_gpu else None
     else:
-        backend = _get_qwen() if req.use_gpu else None
         prompt = (
             "Trích xuất thành JSON array theo schema ScheduleEvent (các trường: event_id, student_id, title, "
             "event_type ['study'|'work'|'personal'], start_at, end_at ISO-8601 +07:00 ngày 2026-12-07, "
