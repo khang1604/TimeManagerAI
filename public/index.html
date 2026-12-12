@@ -95,7 +95,8 @@
     let lastProposed = [];
     let shapChartInstance = null;
 
-    backendInput.value = localStorage.getItem('tm_backend_url') || '';
+    const DEFAULT_BACKEND_URL = 'https://focused-lie-metallica-earned.trycloudflare.com';
+    backendInput.value = localStorage.getItem('tm_backend_url') || DEFAULT_BACKEND_URL;
 
     async function checkBackend() {
       const url = backendInput.value.trim().replace(/\/$/, '');
