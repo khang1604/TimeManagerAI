@@ -94,6 +94,14 @@
         <span id="confirmMsg" class="text-xs text-slate-400">Kiểm tra lại lịch đề xuất trước khi lưu.</span>
         <button id="confirmBtn" disabled class="rounded-xl bg-emerald-600 disabled:opacity-40 hover:bg-emerald-500 px-4 py-2 text-sm font-semibold">Lưu lịch</button>
       </div>
+
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="text-sm font-semibold text-slate-200">Lịch đã lưu (tự động đối chiếu khi thêm lịch mới)</h2>
+          <button id="clearSavedBtn" class="text-xs text-rose-400 hover:text-rose-300">Xóa lịch đã lưu</button>
+        </div>
+        <div id="savedTable" class="text-xs text-slate-400">Chưa có lịch nào được lưu.</div>
+      </div>
     </section>
   </main>
 
@@ -103,6 +111,24 @@
     const chatBox = document.getElementById('chatBox');
     let lastProposed = [];
     let shapChartInstance = null;
+
+    function getSavedSchedule() {
+      try { return JSON.parse(localStorage.getItem('tm_saved_schedule') || '[]'); } catch { return []; }
+    }
+
+    function renderSavedSchedule() {
+      const saved = getSavedSchedule();
+      const el = document.getElementById('savedTable');
+      if (!saved.length) { el.textContent = 'Chưa có lịch nào được lưu.'; return; }
+      renderEvents('savedTable', saved);
+    }
+
+    document.getElementById('clearSavedBtn').onclick = () => {
+      localStorage.removeItem('tm_saved_schedule');
+      renderSavedSchedule();
+      document.getElementById('confirmMsg').textContent = 'Đã xóa toàn bộ lịch đã lưu.';
+    };
+    renderSavedSchedule();
 
     const DEFAULT_BACKEND_URL = 'https://debatable-jawline-undivided.ngrok-free.dev';
     const savedUrl = localStorage.getItem('tm_backend_url') || '';
@@ -251,19 +277,23 @@
         });
       }
 
+      // Merge with saved schedule so new events are checked against saved ones automatically
+      const savedEvents = getSavedSchedule();
+      const allEvents = [...savedEvents.map(e => ({ ...e, is_saved: true })), ...events];
+
       // 3. Deterministic conflict & rule checks in browser
       const violations = [];
       const toMin = (iso) => {
         const d = new Date(iso);
         return d.getTime() / 60000;
       };
-      events.forEach(e => {
+      allEvents.forEach(e => {
         if (!e.location_id) {
           violations.push({ rule_id: 'R07', conclusion: 'Thiếu địa điểm', message: `Sự kiện "${e.title}" chưa có địa điểm để tính thời gian di chuyển.` });
         }
       });
 
-      const sorted = [...events].sort((a, b) => toMin(a.start_at) - toMin(b.start_at));
+      const sorted = [...allEvents].sort((a, b) => toMin(a.start_at) - toMin(b.start_at));
       let needsReschedule = false;
       for (let i = 0; i < sorted.length - 1; i++) {
         const a = sorted[i], b = sorted[i + 1];
@@ -286,15 +316,15 @@
         }
       }
 
-      const totalHours = events.reduce((acc, e) => acc + (toMin(e.end_at) - toMin(e.start_at)) / 60, 0);
+      const totalHours = allEvents.reduce((acc, e) => acc + (toMin(e.end_at) - toMin(e.start_at)) / 60, 0);
       if (totalHours >= 10) {
         violations.push({ rule_id: 'R05', conclusion: 'Tải ngày cao', message: `Tổng thời gian hoạt động trong ngày đạt ${totalHours.toFixed(1)} giờ (>= 10 giờ).` });
       }
 
-      const proposed = events.map(e => ({ ...e }));
+      const proposed = allEvents.map(e => ({ ...e }));
       let appliedAlt = false;
       if (needsReschedule && includeAlt) {
-        const idx = proposed.findIndex(e => e.event_type === 'work');
+        const idx = proposed.findIndex(e => !e.is_saved && e.event_type === 'work');
         if (idx >= 0) {
           const altStart = toMin('2026-12-07T13:00:00+07:00');
           const altEnd = toMin('2026-12-07T17:00:00+07:00');
@@ -315,16 +345,16 @@
       }
 
       const summary = violations.length
-        ? `Phát hiện ${violations.length} lưu ý/xung đột.${appliedAlt ? ' Đã đề xuất chuyển sang ca thay thế 13:00–17:00.' : ''}`
+        ? `Phát hiện ${violations.length} lưu ý/xung đột${savedEvents.length ? ' (đã đối chiếu với ' + savedEvents.length + ' sự kiện đã lưu)' : ''}.${appliedAlt ? ' Đã đề xuất chuyển sang ca thay thế 13:00–17:00.' : ''}`
         : 'Lịch hợp lệ, không phát hiện xung đột cứng hay thiếu thời gian nghỉ.';
       return {
-        before_events: events,
+        before_events: allEvents,
         proposed_events: proposed,
         violations,
         overload_before: {
           top_shap_factors: [
             { feature: 'Thời gian nghỉ thiếu', shap_value: needsReschedule ? 0.42 : 0.08 },
-            { feature: 'Tỷ trọng môn nặng', shap_value: events.some(e => (e.difficulty || 0) >= 4) ? 0.28 : 0.10 },
+            { feature: 'Tỷ trọng môn nặng', shap_value: allEvents.some(e => (e.difficulty || 0) >= 4) ? 0.28 : 0.10 },
             { feature: 'Tổng giờ 3 ngày', shap_value: 0.19 },
           ],
         },
@@ -423,24 +453,27 @@
     };
 
     document.getElementById('confirmBtn').onclick = async () => {
+      const cleanToSave = lastProposed.map(({ is_saved, ...rest }) => rest);
+      localStorage.setItem('tm_saved_schedule', JSON.stringify(cleanToSave));
+      renderSavedSchedule();
+
       const url = backendInput.value.trim().replace(/\/$/, '');
       if (url) {
         try {
           const res = await fetch(`${url}/api/confirm`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': 'true' },
-            body: JSON.stringify({ events: lastProposed })
+            body: JSON.stringify({ events: cleanToSave }),
+            signal: AbortSignal.timeout(5000),
           });
           if (res.ok) {
             const d = await res.json();
             document.getElementById('confirmMsg').textContent = `Đã lưu ${d.saved} sự kiện thành công!`;
             return;
           }
-          document.getElementById('confirmMsg').textContent = 'Lỗi lưu lịch lên máy chủ.';
-          return;
         } catch {}
       }
-      document.getElementById('confirmMsg').textContent = `Đã xác nhận lưu ${lastProposed.length} sự kiện.`;
+      document.getElementById('confirmMsg').textContent = `Đã lưu ${cleanToSave.length} sự kiện (sẽ tự đối chiếu ở lần nhập tiếp theo).`;
     };
   </script>
 </body>
