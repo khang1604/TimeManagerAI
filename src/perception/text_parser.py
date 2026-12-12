@@ -71,6 +71,24 @@ class QwenTextBackend:
         generated = output_ids[0][inputs.input_ids.shape[1] :]
         return self._tokenizer.decode(generated, skip_special_tokens=True).strip()
 
+    def generate_text(self, system_prompt: str, user_prompt: str) -> str:
+        """Run non-thinking inference for Vietnamese NLG explanation."""
+        self._ensure_loaded()
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+        text = self._tokenizer.apply_chat_template(
+            messages,
+            tokenize=False,
+            add_generation_prompt=True,
+            enable_thinking=False,
+        )
+        inputs = self._tokenizer([text], return_tensors="pt").to(self._model.device)
+        output_ids = self._model.generate(**inputs, max_new_tokens=512, do_sample=False)
+        generated = output_ids[0][inputs.input_ids.shape[1] :]
+        return self._tokenizer.decode(generated, skip_special_tokens=True).strip()
+
 
 class RuleFallbackTextBackend:
     """Deterministic offline parser for Vietnamese schedule snippets (used in CPU tests)."""
@@ -157,9 +175,16 @@ def parse_schedule_text(
     if isinstance(payload, dict):
         payload = [payload]
     events: list[ScheduleEvent] = []
+    seen_ids: dict[str, int] = {}
     for item in payload:
+        cleaned = _sanitize_extracted_item(item)
+        raw_id = str(cleaned.get("event_id") or "EVT").strip()
+        count = seen_ids.get(raw_id, 0) + 1
+        seen_ids[raw_id] = count
+        if count > 1:
+            cleaned["event_id"] = f"{raw_id}_{count}"
         try:
-            events.append(ScheduleEvent.model_validate(_sanitize_extracted_item(item)))
+            events.append(ScheduleEvent.model_validate(cleaned))
         except ValidationError as exc:
             raise ValueError(f"Invalid extracted schedule event: {exc}") from exc
     return events

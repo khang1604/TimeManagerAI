@@ -1,0 +1,272 @@
+[
+  {
+    "case_id": "IMG_01",
+    "image_file": "case_01.png",
+    "target_person": "An",
+    "student_id": "SV001",
+    "expected_shifts": [
+      "11:30-15:30",
+      "13:00-17:00",
+      "22:00-02:00",
+      "08:00-12:00"
+    ],
+    "is_blurred": false,
+    "has_duplicate_prefix_name": true
+  },
+  {
+    "case_id": "IMG_02",
+    "image_file": "case_02.png",
+    "target_person": "An Nguyen",
+    "student_id": "SV009",
+    "expected_shifts": [
+      "08:00-12:00",
+      "17:30-21:30",
+      "13:00-17:00"
+    ],
+    "is_blurred": false,
+    "has_duplicate_prefix_name": true
+  },
+  {
+    "case_id": "IMG_03",
+    "image_file": "case_03.png",
+    "target_person": "Binh",
+    "student_id": "SV002",
+    "expected_shifts": [
+      "11:30-15:30",
+      "13:00-17:00",
+      "22:00-02:00",
+      "08:00-12:00"
+    ],
+    "is_blurred": false,
+    "has_duplicate_prefix_name": true
+  },
+  {
+    "case_id": "IMG_04",
+    "image_file": "case_04.png",
+    "target_person": "Chi",
+    "student_id": "SV003",
+    "expected_shifts": [
+      "08:00-12:00",
+      "17:30-21:30",
+      "13:00-17:00"
+    ],
+    "is_blurred": true,
+    "has_duplicate_prefix_name": true
+  },
+  {
+    "case_id": "IMG_05",
+    "image_file": "case_05.png",
+    "target_person": "An",
+    "student_id": "SV001",
+    "expected_shifts": [
+      "11:30-15:30",
+      "13:00-17:00",
+      "22:00-02:00",
+      "08:00-12:00"
+    ],
+    "is_blurred": false,
+    "has_duplicate_prefix_name": true
+  },
+  {
+    "case_id": "IMG_06",
+    "image_file": "case_06.png",
+    "target_person": "An Nguyen",
+    "student_id": "SV009",
+    "expected_shifts": [
+      "08:00-12:00",
+      "17:30-21:30",
+      "13:00-17:00"
+    ],
+    "is_blurred": false,
+    "has_duplicate_prefix_name": true
+  },
+  {
+    "case_id": "IMG_07",
+    "image_file": "case_07.png",
+    "target_person": "Binh",
+    "student_id": "SV002",
+    "expected_shifts": [
+      "11:30-15:30",
+      "13:00-17:00",
+      "22:00-02:00",
+      "08:00-12:00"
+    ],
+    "is_blurred": false,
+    "has_duplicate_prefix_name": true
+  },
+  {
+    "case_id": "IMG_08",
+    "image_file": "case_08.png",
+    "target_person": "Chi",
+    "student_id": "SV003",
+    "expected_shifts": [
+      "08:00-12:00",
+      "17:30-21:30",
+      "13:00-17:00"
+    ],
+    "is_blurred": true,
+    "has_duplicate_prefix_name": true
+  },
+  {
+    "case_id": "IMG_09",
+    "image_file": "case_09.png",
+    "target_person": "An",
+    "student_id": "SV001",
+    "expected_shifts": [
+      "11:30-15:30",
+      "13:00-17:00",
+      "22:00-02:00",
+      "08:00-12:00"
+    ],
+    "is_blurred": false,
+    "has_duplicate_prefix_name": true
+  },
+  {
+    "case_id": "IMG_10",
+    "image_file": "case_10.png",
+    "target_person": "An Nguyen",
+    "student_id": "SV009",
+    "expected_shifts": [
+      "08:00-12:00",
+      "17:30-21:30",
+      "13:00-17:00"
+    ],
+    "is_blurred": false,
+    "has_duplicate_prefix_name": true
+  },
+  {
+    "case_id": "IMG_11",
+    "image_file": "case_11.png",
+    "target_person": "Binh",
+    "student_id": "SV002",
+    "expected_shifts": [
+      "11:30-15:30",
+      "13:00-17:00",
+      "22:00-02:00",
+      "08:00-12:00"
+    ],
+    "is_blurred": false,
+    "has_duplicate_prefix_name": true
+  },
+  {
+    "case_id": "IMG_12",
+    "image_file": "case_12.png",
+    "target_person": "Chi",
+    "student_id": "SV003",
+    "expected_shifts": [
+      "08:00-12:00",
+      "17:30-21:30",
+      "13:00-17:00"
+    ],
+    "is_blurred": true,
+    "has_duplicate_prefix_name": true
+  },
+  {
+    "case_id": "IMG_13",
+    "image_file": "case_13.png",
+    "target_person": "An",
+    "student_id": "SV001",
+    "expected_shifts": [
+      "11:30-15:30",
+      "13:00-17:00",
+      "22:00-02:00",
+      "08:00-12:00"
+    ],
+    "is_blurred": false,
+    "has_duplicate_prefix_name": true
+  },
+  {
+    "case_id": "IMG_14",
+    "image_file": "case_14.png",
+    "target_person": "An Nguyen",
+    "student_id": "SV009",
+    "expected_shifts": [
+      "08:00-12:00",
+      "17:30-21:30",
+      "13:00-17:00"
+    ],
+    "is_blurred": false,
+    "has_duplicate_prefix_name": true
+  },
+  {
+    "case_id": "IMG_15",
+    "image_file": "case_15.png",
+    "target_person": "Binh",
+    "student_id": "SV002",
+    "expected_shifts": [
+      "11:30-15:30",
+      "13:00-17:00",
+      "22:00-02:00",
+      "08:00-12:00"
+    ],
+    "is_blurred": false,
+    "has_duplicate_prefix_name": true
+  },
+  {
+    "case_id": "IMG_16",
+    "image_file": "case_16.png",
+    "target_person": "Chi",
+    "student_id": "SV003",
+    "expected_shifts": [
+      "08:00-12:00",
+      "17:30-21:30",
+      "13:00-17:00"
+    ],
+    "is_blurred": true,
+    "has_duplicate_prefix_name": true
+  },
+  {
+    "case_id": "IMG_17",
+    "image_file": "case_17.png",
+    "target_person": "An",
+    "student_id": "SV001",
+    "expected_shifts": [
+      "11:30-15:30",
+      "13:00-17:00",
+      "22:00-02:00",
+      "08:00-12:00"
+    ],
+    "is_blurred": false,
+    "has_duplicate_prefix_name": true
+  },
+  {
+    "case_id": "IMG_18",
+    "image_file": "case_18.png",
+    "target_person": "An Nguyen",
+    "student_id": "SV009",
+    "expected_shifts": [
+      "08:00-12:00",
+      "17:30-21:30",
+      "13:00-17:00"
+    ],
+    "is_blurred": false,
+    "has_duplicate_prefix_name": true
+  },
+  {
+    "case_id": "IMG_19",
+    "image_file": "case_19.png",
+    "target_person": "Binh",
+    "student_id": "SV002",
+    "expected_shifts": [
+      "11:30-15:30",
+      "13:00-17:00",
+      "22:00-02:00",
+      "08:00-12:00"
+    ],
+    "is_blurred": false,
+    "has_duplicate_prefix_name": true
+  },
+  {
+    "case_id": "IMG_20",
+    "image_file": "case_20.png",
+    "target_person": "Chi",
+    "student_id": "SV003",
+    "expected_shifts": [
+      "08:00-12:00",
+      "17:30-21:30",
+      "13:00-17:00"
+    ],
+    "is_blurred": true,
+    "has_duplicate_prefix_name": true
+  }
+]

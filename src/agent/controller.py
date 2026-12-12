@@ -190,4 +190,16 @@ class TimeManagerController:
             lines.append(f"Dự báo quá tải sau đề xuất: Mức {a_lbl}.")
 
         lines.append("Bạn có muốn xác nhận phương án này trước khi lưu lịch không?")
-        return "\n".join(lines)
+        base_text = "\n".join(lines)
+        if self.nlg_backend is not None and hasattr(self.nlg_backend, "generate_text"):
+            try:
+                polished = self.nlg_backend.generate_text(
+                    "Bạn là trợ lý TimeManager AI. Hãy diễn đạt lại bản tóm tắt sau thành câu tiếng Việt "
+                    "tự nhiên, súc tích, giữ nguyên mọi con số, mã luật và câu hỏi xác nhận ở cuối.",
+                    base_text,
+                )
+                if polished:
+                    return polished
+            except Exception:
+                pass
+        return base_text

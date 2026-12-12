@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TimeManager AI — Trợ lý Xếp lịch & Dự báo Quá tải</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col">
+  <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+    <div>
+      <h1 class="text-xl font-bold text-sky-400">TimeManager AI — Nhóm 2</h1>
+      <p class="text-xs text-slate-400">Hybrid AI: Qwen3-4B NLU/NLG • EasyOCR • Graph Coloring • Forward Chaining • CP-SAT • XGBoost + SHAP</p>
+    </div>
+    <div class="flex items-center gap-2">
+      <input id="backendUrl" type="url" placeholder="Colab API URL (vd: https://xxx.trycloudflare.com)"
+        class="w-72 sm:w-80 rounded-lg bg-slate-800 border border-slate-700 px-3 py-1.5 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500" />
+      <button id="saveBackendBtn" class="rounded-lg bg-sky-600 hover:bg-sky-500 px-3 py-1.5 text-sm font-medium">Kết nối</button>
+      <span id="connStatus" class="text-xs px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300">Offline Demo</span>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+    <!-- Chat Column -->
+    <section class="lg:col-span-5 flex flex-col bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden h-[78vh]">
+      <div class="px-4 py-3 border-b border-slate-800 flex flex-wrap gap-2">
+        <button data-preset="1130" class="preset-btn text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700">Demo 11:30</button>
+        <button data-preset="tc07" class="preset-btn text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700">TC07 Thiếu địa điểm</button>
+        <button data-preset="tc08" class="preset-btn text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700">TC08 Ca qua đêm</button>
+      </div>
+
+      <div id="chatBox" class="flex-1 overflow-y-auto p-4 space-y-3 text-sm">
+        <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-3">
+          <p class="font-semibold text-sky-400 mb-1">Trợ lý TimeManager AI</p>
+          <p class="text-slate-300">Nhập lịch học/ca làm bằng tiếng Việt hoặc tải ảnh bảng phân ca để phân tích xung đột và dự báo quá tải.</p>
+        </div>
+      </div>
+
+      <form id="chatForm" class="p-3 border-t border-slate-800 bg-slate-900 space-y-2">
+        <div class="flex items-center gap-2 text-xs text-slate-400">
+          <label class="cursor-pointer inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700 text-slate-200">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+            <span>Ảnh bảng ca</span>
+            <input id="imageInput" type="file" accept="image/*" class="hidden" />
+          </label>
+          <input id="personInput" type="text" value="An" placeholder="Tên trong bảng" class="w-28 bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-slate-200" />
+          <label class="inline-flex items-center gap-1">
+            <input id="altCheck" type="checkbox" checked class="accent-sky-500" /> Ca thay thế 13:00
+          </label>
+        </div>
+        <div class="flex gap-2">
+          <input id="textInput" type="text" placeholder="Vd: SV001 học AI 07:30-11:30 tại Campus, ca làm 11:30-15:30 tại Store_Q1..."
+            class="flex-1 rounded-xl bg-slate-800 border border-slate-700 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500" />
+          <button type="submit" class="rounded-xl bg-sky-600 hover:bg-sky-500 px-4 py-2 text-sm font-semibold">Gửi</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Results Column -->
+    <section class="lg:col-span-7 space-y-4">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <h2 class="text-sm font-semibold text-slate-300 mb-2">Lịch trước tối ưu</h2>
+          <div id="beforeTable" class="text-xs text-slate-400">Chưa có dữ liệu.</div>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <h2 class="text-sm font-semibold text-emerald-400 mb-2">Lịch đề xuất (CP-SAT)</h2>
+          <div id="afterTable" class="text-xs text-slate-400">Chưa có dữ liệu.</div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <h2 class="text-sm font-semibold text-amber-400 mb-2">Cảnh báo Rule Engine (R01–R07)</h2>
+          <ul id="violationsList" class="text-xs space-y-1.5 text-slate-300"><li>Chưa có cảnh báo.</li></ul>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <h2 class="text-sm font-semibold text-sky-400 mb-2">Top-3 yếu tố SHAP</h2>
+          <canvas id="shapChart" height="150"></canvas>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <span id="confirmMsg" class="text-xs text-slate-400">Chờ xác nhận của người dùng trước khi lưu vào SQLite.</span>
+        <button id="confirmBtn" disabled class="rounded-xl bg-emerald-600 disabled:opacity-40 hover:bg-emerald-500 px-4 py-2 text-sm font-semibold">Xác nhận lưu lịch</button>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const backendInput = document.getElementById('backendUrl');
+    const connStatus = document.getElementById('connStatus');
+    const chatBox = document.getElementById('chatBox');
+    let lastProposed = [];
+    let shapChartInstance = null;
+
+    backendInput.value = localStorage.getItem('tm_backend_url') || '';
+
+    async function checkBackend() {
+      const url = backendInput.value.trim().replace(/\/$/, '');
+      if (!url) {
+        connStatus.textContent = 'Offline Demo';
+        connStatus.className = 'text-xs px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300';
+        return false;
+      }
+      try {
+        const res = await fetch(`${url}/health`);
+        if (res.ok) {
+          connStatus.textContent = 'Colab GPU Connected';
+          connStatus.className = 'text-xs px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300';
+          return true;
+        }
+      } catch {}
+      connStatus.textContent = 'Unreachable (Offline Demo)';
+      connStatus.className = 'text-xs px-2.5 py-1 rounded-full bg-rose-500/20 text-rose-300';
+      return false;
+    }
+
+    document.getElementById('saveBackendBtn').onclick = () => {
+      localStorage.setItem('tm_backend_url', backendInput.value.trim().replace(/\/$/, ''));
+      checkBackend();
+    };
+    checkBackend();
+
+    function addMsg(role, text) {
+      const div = document.createElement('div');
+      div.className = role === 'user'
+        ? 'bg-sky-950/60 border border-sky-800 rounded-xl p-3 ml-8'
+        : 'bg-slate-800/80 border border-slate-700 rounded-xl p-3 mr-4 whitespace-pre-wrap';
+      div.innerHTML = `<p class="font-semibold ${role === 'user' ? 'text-sky-300' : 'text-emerald-400'} mb-1">${role === 'user' ? 'Bạn' : 'TimeManager AI'}</p><div>${text}</div>`;
+      chatBox.appendChild(div);
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    function renderEvents(elId, events) {
+      const el = document.getElementById(elId);
+      if (!events || !events.length) { el.textContent = 'Không có sự kiện.'; return; }
+      el.innerHTML = '<table class="w-full text-left border-collapse"><thead><tr class="border-b border-slate-700 text-slate-400"><th class="py-1">Sự kiện</th><th>Giờ</th><th>Địa điểm</th></tr></thead><tbody>' +
+        events.map(e => `<tr class="border-b border-slate-800"><td class="py-1 font-medium text-slate-200">${e.title}</td><td>${e.start_at.slice(11,16)}–${e.end_at.slice(11,16)}</td><td>${e.location_id || 'Chưa rõ'}</td></tr>`).join('') +
+        '</tbody></table>';
+    }
+
+    function renderResult(data) {
+      addMsg('assistant', data.explanation_vi);
+      renderEvents('beforeTable', data.before_events);
+      renderEvents('afterTable', data.proposed_events);
+      lastProposed = data.proposed_events || [];
+      document.getElementById('confirmBtn').disabled = lastProposed.length === 0;
+
+      const vEl = document.getElementById('violationsList');
+      vEl.innerHTML = (data.violations && data.violations.length)
+        ? data.violations.map(v => `<li class="p-2 rounded-lg bg-amber-500/10 border border-amber-500/30"><span class="font-semibold">[${v.rule_id} → ${v.conclusion}]</span> ${v.message}</li>`).join('')
+        : '<li class="text-emerald-400">Không phát hiện vi phạm.</li>';
+
+      const factors = data.overload_before?.top_shap_factors || [];
+      const ctx = document.getElementById('shapChart');
+      if (shapChartInstance) shapChartInstance.destroy();
+      shapChartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: factors.map(f => f.feature),
+          datasets: [{ label: '|SHAP|', data: factors.map(f => Math.abs(f.shap_value)), backgroundColor: '#38bdf8' }]
+        },
+        options: { indexAxis: 'y', plugins: { legend: { display: false } }, scales: { x: { ticks: { color: '#94a3b8' } }, y: { ticks: { color: '#e2e8f0' } } } }
+      });
+    }
+
+    function offlineFallbackResponse(text, includeAlt) {
+      const is1130 = text.includes('07:30') && text.includes('11:30');
+      const isMissingLoc = !text.includes('Campus') && !text.includes('Store');
+      const before = isMissingLoc
+        ? [{ title: 'Ca làm', start_at: '2026-12-07T13:00:00+07:00', end_at: '2026-12-07T17:00:00+07:00', location_id: null }]
+        : [
+            { title: 'Môn AI (nặng)', start_at: '2026-12-07T07:30:00+07:00', end_at: '2026-12-07T11:30:00+07:00', location_id: 'Campus' },
+            { title: 'Ca ban đầu', start_at: '2026-12-07T11:30:00+07:00', end_at: '2026-12-07T15:30:00+07:00', location_id: 'Store_Q1' }
+          ];
+      const proposed = (is1130 && includeAlt)
+        ? [before[0], { title: 'Ca thay thế', start_at: '2026-12-07T13:00:00+07:00', end_at: '2026-12-07T17:00:00+07:00', location_id: 'Store_Q1' }]
+        : before;
+      return {
+        before_events: before,
+        proposed_events: proposed,
+        violations: isMissingLoc
+          ? [{ rule_id: 'R07', conclusion: 'MissingLocationClarification', message: 'Thiếu địa điểm để tính thời gian di chuyển.' }]
+          : (is1130 ? [{ rule_id: 'R03', conclusion: 'TravelConflict', message: 'Đệm 0 phút < di chuyển 20 phút + nghỉ 60 phút.' }] : []),
+        overload_before: { top_shap_factors: [{ feature: 'rest_deficit_minutes', shap_value: 0.42 }, { feature: 'heavy_study_ratio', shap_value: 0.28 }, { feature: 'rolling_3d_hours', shap_value: 0.19 }] },
+        explanation_vi: `[Offline Demo] Đã phân tích lịch.${is1130 && includeAlt ? ' Đề xuất đổi sang ca 13:00–17:00 (đủ 90 phút đệm).' : ''} Bạn có muốn xác nhận lưu lịch không?`
+      };
+    }
+
+    async function handleSend(text) {
+      addMsg('user', text);
+      const url = backendInput.value.trim().replace(/\/$/, '');
+      const includeAlt = document.getElementById('altCheck').checked;
+      if (url) {
+        try {
+          const res = await fetch(`${url}/api/analyze-text`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text, student_id: 'SV001', include_alt: includeAlt, use_gpu: true })
+          });
+          if (res.ok) { renderResult(await res.json()); return; }
+        } catch {}
+      }
+      renderResult(offlineFallbackResponse(text, includeAlt));
+    }
+
+    document.getElementById('chatForm').onsubmit = (e) => {
+      e.preventDefault();
+      const txt = document.getElementById('textInput').value.trim();
+      if (!txt) return;
+      document.getElementById('textInput').value = '';
+      handleSend(txt);
+    };
+
+    document.querySelectorAll('.preset-btn').forEach(btn => {
+      btn.onclick = () => {
+        const p = btn.dataset.preset;
+        if (p === '1130') handleSend('SV001 học môn AI (độ khó 5, cố định) 07:30-11:30 tại Campus, ca làm 11:30-15:30 tại Store_Q1.');
+        if (p === 'tc07') handleSend('SV001 ca làm 13:00-17:00');
+        if (p === 'tc08') handleSend('SV001 ca đêm 22:00-02:00 tại Store_Q1');
+      };
+    });
+
+    document.getElementById('imageInput').onchange = async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      addMsg('user', `[Upload ảnh bảng phân ca: ${file.name}]`);
+      const url = backendInput.value.trim().replace(/\/$/, '');
+      if (!url) {
+        renderResult(offlineFallbackResponse('07:30-11:30 Campus, 11:30-15:30 Store_Q1', document.getElementById('altCheck').checked));
+        return;
+      }
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('target_person', document.getElementById('personInput').value || 'An');
+      fd.append('student_id', 'SV001');
+      fd.append('include_alt', document.getElementById('altCheck').checked);
+      fd.append('use_gpu', 'true');
+      const res = await fetch(`${url}/api/analyze-image`, { method: 'POST', body: fd });
+      if (res.ok) renderResult(await res.json());
+    };
+
+    document.getElementById('confirmBtn').onclick = async () => {
+      const url = backendInput.value.trim().replace(/\/$/, '');
+      if (url) {
+        const res = await fetch(`${url}/api/confirm`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ events: lastProposed })
+        });
+        if (res.ok) {
+          const d = await res.json();
+          document.getElementById('confirmMsg').textContent = `Đã lưu ${d.saved} sự kiện vào SQLite trên Colab!`;
+          return;
+        }
+      }
+      document.getElementById('confirmMsg').textContent = `Đã xác nhận ${lastProposed.length} sự kiện (Offline Demo).`;
+    };
+  </script>
+</body>
+</html>

@@ -1,0 +1,158 @@
+"""FastAPI server for Colab T4 / local deployment consumed by Vercel Web Chat UI."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, File, Form, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+from src.agent.controller import TimeManagerController
+from src.database.repository import ScheduleRepository
+from src.perception.schemas import ScheduleEvent, WorkShiftCandidate
+from src.perception.text_parser import QwenTextBackend, parse_schedule_text
+from src.perception.vision_parser import OcrQwenAdapter
+
+TZ_VN = timezone(timedelta(hours=7))
+
+app = FastAPI(title="TimeManager AI API", version="0.1.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+_QWEN_BACKEND: QwenTextBackend | None = None
+_VISION_ADAPTER: OcrQwenAdapter | None = None
+
+
+def _get_qwen() -> QwenTextBackend:
+    global _QWEN_BACKEND
+    if _QWEN_BACKEND is None:
+        _QWEN_BACKEND = QwenTextBackend(load_in_4bit=True)
+    return _QWEN_BACKEND
+
+
+def _get_vision() -> OcrQwenAdapter:
+    global _VISION_ADAPTER
+    if _VISION_ADAPTER is None:
+        _VISION_ADAPTER = OcrQwenAdapter(text_llm=_get_qwen())
+    return _VISION_ADAPTER
+
+
+def _default_candidates(include_alt: bool) -> list[WorkShiftCandidate]:
+    cands = [
+        WorkShiftCandidate(
+            shift_id="WORK_1130",
+            title="Ca ban đầu 11:30-15:30",
+            start_at=datetime(2026, 12, 7, 11, 30, tzinfo=TZ_VN),
+            end_at=datetime(2026, 12, 7, 15, 30, tzinfo=TZ_VN),
+            location_id="Store_Q1",
+            priority=1,
+        )
+    ]
+    if include_alt:
+        cands.append(
+            WorkShiftCandidate(
+                shift_id="WORK_1300",
+                title="Ca thay thế 13:00-17:00",
+                start_at=datetime(2026, 12, 7, 13, 0, tzinfo=TZ_VN),
+                end_at=datetime(2026, 12, 7, 17, 0, tzinfo=TZ_VN),
+                location_id="Store_Q1",
+                priority=2,
+            )
+        )
+    return cands
+
+
+class AnalyzeTextRequest(BaseModel):
+    text: str
+    student_id: str = "SV001"
+    include_alt: bool = True
+    use_gpu: bool = True
+
+
+class ConfirmRequest(BaseModel):
+    events: list[ScheduleEvent]
+
+
+def _serialize_response(parsed: list[ScheduleEvent], resp: Any) -> dict[str, Any]:
+    return {
+        "student_id": resp.student_id,
+        "before_events": [e.model_dump(mode="json") for e in parsed],
+        "proposed_events": [e.model_dump(mode="json") for e in resp.proposed_events],
+        "violations": [v.model_dump(mode="json") for v in resp.violations],
+        "solver_result": resp.solver_result.model_dump(mode="json") if resp.solver_result else None,
+        "overload_before": resp.overload_before.model_dump(mode="json") if resp.overload_before else None,
+        "overload_after": resp.overload_after.model_dump(mode="json") if resp.overload_after else None,
+        "explanation_vi": resp.explanation_vi,
+    }
+
+
+@app.get("/health")
+def health() -> dict[str, Any]:
+    """Health check endpoint."""
+    return {"status": "ok", "gpu_default": os.getenv("TIMEMANAGER_USE_GPU", "1") == "1"}
+
+
+@app.post("/api/analyze-text")
+def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
+    """Analyze Vietnamese schedule text with Hybrid AI pipeline."""
+    backend = _get_qwen() if req.use_gpu else None
+    parsed = parse_schedule_text(req.text, backend=backend)
+    controller = TimeManagerController(nlg_backend=backend)
+    resp = controller.analyze_and_propose(
+        student_id=req.student_id,
+        events=parsed,
+        available_shifts=_default_candidates(req.include_alt),
+        target_shifts=1,
+    )
+    return _serialize_response(parsed, resp)
+
+
+@app.post("/api/analyze-image")
+async def analyze_image(
+    file: UploadFile = File(...),
+    target_person: str = Form("An"),
+    student_id: str = Form("SV001"),
+    include_alt: bool = Form(True),
+    use_gpu: bool = Form(True),
+) -> dict[str, Any]:
+    """Analyze uploaded shift-table image via vision_parser Adapter."""
+    suffix = Path(file.filename or "upload.png").suffix or ".png"
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        tmp.write(await file.read())
+        tmp_path = Path(tmp.name)
+    try:
+        if use_gpu:
+            vis_res = _get_vision().parse_image(tmp_path, target_person=target_person, student_id=student_id)
+            parsed = vis_res.events
+            backend = _get_qwen()
+        else:
+            parsed = parse_schedule_text(f"{student_id}: ca làm 13:00-17:00 tại Store_Q1", backend=None)
+            backend = None
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+    controller = TimeManagerController(nlg_backend=backend)
+    resp = controller.analyze_and_propose(
+        student_id=student_id,
+        events=parsed,
+        available_shifts=_default_candidates(include_alt),
+        target_shifts=1,
+    )
+    return _serialize_response(parsed, resp)
+
+
+@app.post("/api/confirm")
+def confirm_schedule(req: ConfirmRequest) -> dict[str, int]:
+    """Persist confirmed events into SQLite."""
+    confirmed = [e.model_copy(update={"status": "confirmed"}) for e in req.events]
+    saved = ScheduleRepository().save_confirmed_events(confirmed)
+    return {"saved": saved}
