@@ -391,8 +391,12 @@
         e.preventDefault();
         const txt = e.target.value.trim();
         e.target.value = '';
-        requestAnimationFrame(() => { e.target.value = ''; });
         if (txt) handleSend(txt);
+      }
+    });
+    document.getElementById('textInput').addEventListener('keyup', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && e.target.value === '\n') {
+        e.target.value = '';
       }
     });
 
