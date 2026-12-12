@@ -59,7 +59,7 @@
           </label>
         </div>
         <div class="flex gap-2 items-end">
-          <textarea id="textInput" rows="2" placeholder="Nhập lịch học/ca làm (Enter để gửi, Shift+Enter xuống dòng)..."
+          <textarea id="textInput" rows="2" placeholder="Nhập lịch học hoặc ca làm bằng tiếng Việt..."
             class="flex-1 rounded-xl bg-slate-800 border border-slate-700 px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-sky-500"></textarea>
           <button type="submit" class="rounded-xl bg-sky-600 hover:bg-sky-500 px-5 py-2.5 text-sm font-semibold">Gửi</button>
         </div>
@@ -97,7 +97,7 @@
 
       <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
         <div class="flex items-center justify-between mb-2">
-          <h2 class="text-sm font-semibold text-slate-200">Lịch đã lưu (tự động đối chiếu khi thêm lịch mới)</h2>
+          <h2 class="text-sm font-semibold text-slate-200">Lịch đã lưu</h2>
           <button id="clearSavedBtn" class="text-xs text-rose-400 hover:text-rose-300">Xóa lịch đã lưu</button>
         </div>
         <div id="savedTable" class="text-xs text-slate-400">Chưa có lịch nào được lưu.</div>
@@ -200,7 +200,7 @@
 
       const vEl = document.getElementById('violationsList');
       vEl.innerHTML = (data.violations && data.violations.length)
-        ? data.violations.map(v => `<li class="p-2 rounded-lg bg-amber-500/10 border border-amber-500/30"><span class="font-semibold">[${v.rule_id} → ${v.conclusion}]</span> ${v.message}</li>`).join('')
+        ? data.violations.map(v => `<li class="p-2 rounded-lg bg-amber-500/10 border border-amber-500/30"><span class="font-semibold text-amber-300">${escapeHtml(v.conclusion)}:</span> ${escapeHtml(v.message)}</li>`).join('')
         : '<li class="text-emerald-400">Không phát hiện vi phạm.</li>';
 
       const factors = data.overload_before?.top_shap_factors || [];
@@ -298,7 +298,7 @@
       for (let i = 0; i < sorted.length - 1; i++) {
         const a = sorted[i], b = sorted[i + 1];
         if (toMin(a.start_at) < toMin(b.end_at) && toMin(b.start_at) < toMin(a.end_at)) {
-          violations.push({ rule_id: 'R01', conclusion: 'Trùng lịch cứng', message: `"${a.title}" trùng giờ với "${b.title}".` });
+          violations.push({ rule_id: 'R01', conclusion: 'Trùng lịch', message: `"${a.title}" trùng giờ với "${b.title}".` });
           needsReschedule = true;
         } else {
           const gap = toMin(b.start_at) - toMin(a.end_at);
@@ -307,10 +307,10 @@
             const tMove = a.location_id === b.location_id ? 0 : 20;
             const reqRest = a.difficulty >= 4 ? 60 : 45;
             if (gap < tMove) {
-              violations.push({ rule_id: 'R03', conclusion: 'Thiếu thời gian di chuyển', message: `Đệm ${gap} phút nhỏ hơn thời gian di chuyển (${tMove} phút).` });
+              violations.push({ rule_id: 'R03', conclusion: 'Thiếu thời gian di chuyển', message: `Đệm ${gap} phút nhỏ hơn thời gian di chuyển ${tMove} phút.` });
               needsReschedule = true;
             } else if (gap - tMove < reqRest) {
-              violations.push({ rule_id: 'R02', conclusion: 'Thiếu đệm nghỉ', message: `Đệm hiệu dụng ${gap - tMove} phút nhỏ hơn nghỉ tối thiểu (${reqRest} phút).` });
+              violations.push({ rule_id: 'R02', conclusion: 'Thiếu thời gian nghỉ', message: `Đệm hiệu dụng ${gap - tMove} phút nhỏ hơn mức nghỉ tối thiểu ${reqRest} phút.` });
             }
           }
         }
@@ -318,7 +318,7 @@
 
       const totalHours = allEvents.reduce((acc, e) => acc + (toMin(e.end_at) - toMin(e.start_at)) / 60, 0);
       if (totalHours >= 10) {
-        violations.push({ rule_id: 'R05', conclusion: 'Tải ngày cao', message: `Tổng thời gian hoạt động trong ngày đạt ${totalHours.toFixed(1)} giờ (>= 10 giờ).` });
+        violations.push({ rule_id: 'R05', conclusion: 'Tải ngày cao', message: `Tổng thời gian hoạt động trong ngày đạt ${totalHours.toFixed(1)} giờ.` });
       }
 
       const proposed = allEvents.map(e => ({ ...e }));
@@ -332,7 +332,7 @@
           if (!altOverlaps) {
             proposed[idx] = {
               ...proposed[idx],
-              title: 'Ca thay thế (đề xuất)',
+              title: 'Ca thay thế',
               start_at: '2026-12-07T13:00:00+07:00',
               end_at: '2026-12-07T17:00:00+07:00',
               location_id: proposed[idx].location_id || 'Store_Q1',
@@ -345,8 +345,8 @@
       }
 
       const summary = violations.length
-        ? `Phát hiện ${violations.length} lưu ý/xung đột${savedEvents.length ? ' (đã đối chiếu với ' + savedEvents.length + ' sự kiện đã lưu)' : ''}.${appliedAlt ? ' Đã đề xuất chuyển sang ca thay thế 13:00–17:00.' : ''}`
-        : 'Lịch hợp lệ, không phát hiện xung đột cứng hay thiếu thời gian nghỉ.';
+        ? `Phát hiện ${violations.length} lưu ý về lịch trình.${appliedAlt ? ' Đã đề xuất chuyển sang ca thay thế 13:00–17:00.' : ''}`
+        : 'Lịch hợp lệ, không phát hiện xung đột hay thiếu thời gian nghỉ.';
       return {
         before_events: allEvents,
         proposed_events: proposed,
@@ -477,7 +477,7 @@
           }
         } catch {}
       }
-      document.getElementById('confirmMsg').textContent = `Đã lưu ${cleanToSave.length} sự kiện (sẽ tự đối chiếu ở lần nhập tiếp theo).`;
+      document.getElementById('confirmMsg').textContent = `Đã lưu ${cleanToSave.length} sự kiện.`;
     };
   </script>
 </body>
