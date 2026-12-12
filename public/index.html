@@ -222,8 +222,15 @@
           const isOvernight = Number(eh) < Number(sh);
           const isWork = /làm|ca |shift|part-time/i.test(seg);
           const locMatch = seg.match(/(?:tại|ở)\s+([A-Za-z0-9_]+)/i);
+          const cleanTitle = seg
+            .replace(timeRe, '')
+            .replace(/(?:tại|ở)\s+[A-Za-z0-9_]+/i, '')
+            .replace(/^SV\d+\s*:?\s*/i, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .replace(/^[,\-–:\s]+|[,\-–:\s]+$/g, '');
           events.push({
-            title: seg.trim().slice(0, 45) || (isWork ? `Ca làm ${idx + 1}` : `Môn học ${idx + 1}`),
+            title: cleanTitle.slice(0, 48) || (isWork ? `Ca làm ${idx + 1}` : `Môn học ${idx + 1}`),
             event_type: isWork ? 'work' : 'study',
             start_at: `2026-12-07T${sh}:${sm}:00+07:00`,
             end_at: `2026-12-${isOvernight ? '08' : '07'}T${eh}:${em}:00+07:00`,
@@ -352,11 +359,10 @@
     document.getElementById('textInput').addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
-        const form = document.getElementById('chatForm');
         const txt = e.target.value.trim();
-        if (!txt) return;
         e.target.value = '';
-        handleSend(txt);
+        requestAnimationFrame(() => { e.target.value = ''; });
+        if (txt) handleSend(txt);
       }
     });
 
