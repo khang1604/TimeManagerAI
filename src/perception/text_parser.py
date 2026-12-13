@@ -221,6 +221,8 @@ def _sanitize_extracted_item(
     fixed.setdefault("student_id", default_student_id)
     fixed.setdefault("event_type", default_event_type)
     fixed.setdefault("title", "Sự kiện")
+    if str(fixed.get("location_id") or "").strip().lower() in ("null", "none", ""):
+        fixed["location_id"] = None
     for key in ("start_at", "end_at"):
         val = fixed.get(key)
         if isinstance(val, str):
