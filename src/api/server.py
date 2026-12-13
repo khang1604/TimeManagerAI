@@ -171,10 +171,10 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
         backend = _get_qwen() if req.use_gpu else None
     else:
         prompt = (
-            "Trích xuất thành JSON array theo schema ScheduleEvent (các trường: event_id, student_id, title, "
-            "event_type ['study'|'work'|'personal'], start_at, end_at ISO-8601 +07:00 ngày 2026-12-07, "
-            "difficulty 1-5 hoặc null, location_id hoặc null, is_fixed, priority 1-5, source='qwen3_4b', "
-            f"status='confirmed'|'draft', mặc định student_id='{req.student_id}'): {raw}"
+            "Trích xuất thành JSON array (mỗi object gồm: title, event_type ['study'|'work'], "
+            "start_at, end_at ISO-8601 +07:00 với Thứ 2=2026-12-07..CN=2026-12-13, "
+            "difficulty 1-5 hoặc null, location_id hoặc null, is_fixed). "
+            f"Nếu lặp nhiều ngày (vd thứ 3 đến thứ 6), tách thành từng ngày: {raw}"
         )
         try:
             parsed = parse_schedule_text(prompt if backend else raw, backend=backend)

@@ -67,7 +67,7 @@ class QwenTextBackend:
             enable_thinking=False,
         )
         inputs = self._tokenizer([text], return_tensors="pt").to(self._model.device)
-        output_ids = self._model.generate(**inputs, max_new_tokens=384, do_sample=False)
+        output_ids = self._model.generate(**inputs, max_new_tokens=1536, do_sample=False)
         generated = output_ids[0][inputs.input_ids.shape[1] :]
         return self._tokenizer.decode(generated, skip_special_tokens=True).strip()
 
@@ -109,52 +109,85 @@ class RuleFallbackTextBackend:
     """Deterministic offline parser for Vietnamese schedule snippets (used in CPU tests)."""
 
     _TIME_RANGE_RE = re.compile(
-        r"(?P<sh>\d{1,2})[:h](?P<sm>\d{2})\s*[-–đến]+\s*(?P<eh>\d{1,2})[:h](?P<em>\d{2})"
+        r"(?P<sh>\d{1,2})(?:[:h](?P<sm>\d{2})|h|\s*rưỡi|\s*giờ)?\s*(?P<s_half>rưỡi)?\s*[-–đếntới]+\s*(?P<eh>\d{1,2})(?:[:h](?P<em>\d{2})|h|\s*rưỡi|\s*giờ)?\s*(?P<e_half>rưỡi)?(?:\s*(?P<ampm>chiều|tối|đêm|sáng))?"
     )
 
     def __init__(self, default_date: str = "2026-12-07") -> None:
         self.default_date = default_date
 
+    def _detect_days(self, segment: str) -> list[int]:
+        lower = segment.lower()
+        range_m = re.search(r"thứ\s*([2-7])\s*(?:đến|tới|-)\s*thứ\s*([2-7])", lower)
+        if range_m:
+            d1, d2 = int(range_m.group(1)), int(range_m.group(2))
+            if d1 <= d2:
+                return [d - 2 for d in range(d1, d2 + 1)]
+        if "chủ nhật" in lower or "cn" in lower:
+            return [6]
+        single_m = re.search(r"thứ\s*([2-7])", lower)
+        if single_m:
+            return [int(single_m.group(1)) - 2]
+        return [0]
+
     def generate_json(self, prompt: str) -> str:
-        """Extract basic time ranges from Vietnamese text into JSON list."""
+        """Extract time ranges (including 8h-12h, 7 rưỡi, multi-day) into JSON list."""
         student_match = re.search(r"(SV\d{3,})", prompt, re.IGNORECASE)
         student_id = student_match.group(1).upper() if student_match else "SV001"
         base_day = datetime.strptime(self.default_date, "%Y-%m-%d").replace(tzinfo=TZ_VN)
 
         events: list[dict[str, Any]] = []
-        for idx, segment in enumerate(re.split(r",(?![^()]*\))|[;\n]+", prompt), start=1):
-            match = self._TIME_RANGE_RE.search(segment)
-            if not match:
-                continue
-            sh, sm = int(match.group("sh")), int(match.group("sm"))
-            eh, em = int(match.group("eh")), int(match.group("em"))
-            start_dt = base_day.replace(hour=sh, minute=sm)
-            end_dt = base_day.replace(hour=eh, minute=em)
-            if end_dt <= start_dt:
-                end_dt += timedelta(days=1)
-
-            lower = segment.lower()
-            is_work = any(kw in lower for kw in ("làm", "ca ", "shift", "part-time"))
-            event_type = "work" if is_work else "study"
-            difficulty = 5 if ("nặng" in lower or "khó" in lower) else None
+        idx = 0
+        for segment in re.split(r",(?![^()]*\))|[;\n]+", prompt):
+            days = self._detect_days(segment)
             loc_match = re.search(r"(?:tại|ở)\s+([A-Za-z0-9_]+)", segment, re.IGNORECASE)
-            location_id = loc_match.group(1) if loc_match else None
-            events.append(
-                {
-                    "event_id": f"TXT_{idx:03d}",
-                    "student_id": student_id,
-                    "title": segment.strip()[:80] or ("Ca làm" if is_work else "Môn học"),
-                    "event_type": event_type,
-                    "start_at": start_dt.isoformat(),
-                    "end_at": end_dt.isoformat(),
-                    "difficulty": difficulty,
-                    "location_id": location_id,
-                    "is_fixed": not is_work,
-                    "priority": 1 if not is_work else 3,
-                    "source": "text_parser",
-                    "status": "draft" if is_work else "confirmed",
-                }
-            )
+            seg_loc = loc_match.group(1) if loc_match else None
+            sub_parts = re.split(r"\s+(?:rồi|và)\s+", segment)
+            for part in sub_parts:
+                match = self._TIME_RANGE_RE.search(part)
+                if not match:
+                    continue
+                sh = int(match.group("sh"))
+                sm = 30 if (match.group("s_half") or "rưỡi" in part[: match.start("eh")]) else int(match.group("sm") or 0)
+                eh = int(match.group("eh"))
+                em = 30 if (match.group("e_half") or "rưỡi" in part[match.start("eh") :]) else int(match.group("em") or 0)
+                ampm = (match.group("ampm") or "").lower()
+                if ampm in ("chiều", "tối") and eh < 12:
+                    eh += 12
+                if sh <= 6 and ampm in ("chiều", "tối"):
+                    sh += 12
+                if eh < sh and eh < 12 and ampm == "chiều":
+                    eh += 12
+
+                part_loc_m = re.search(r"(?:tại|ở)\s+([A-Za-z0-9_]+)", part, re.IGNORECASE)
+                location_id = part_loc_m.group(1) if part_loc_m else seg_loc
+                lower = part.lower()
+                is_work = any(kw in lower for kw in ("làm", "ca ", "shift", "part-time"))
+                event_type = "work" if is_work else "study"
+                difficulty = 5 if ("nặng" in lower or "khó" in lower) else None
+
+                for d_offset in days:
+                    idx += 1
+                    day_dt = base_day + timedelta(days=d_offset)
+                    start_dt = day_dt.replace(hour=sh % 24, minute=sm)
+                    end_dt = day_dt.replace(hour=eh % 24, minute=em)
+                    if end_dt <= start_dt:
+                        end_dt += timedelta(days=1)
+                    events.append(
+                        {
+                            "event_id": f"TXT_{idx:03d}",
+                            "student_id": student_id,
+                            "title": part.strip()[:60] or ("Ca làm" if is_work else "Môn học"),
+                            "event_type": event_type,
+                            "start_at": start_dt.isoformat(),
+                            "end_at": end_dt.isoformat(),
+                            "difficulty": difficulty,
+                            "location_id": location_id,
+                            "is_fixed": not is_work,
+                            "priority": 1 if not is_work else 3,
+                            "source": "text_parser",
+                            "status": "draft" if is_work else "confirmed",
+                        }
+                    )
         return json.dumps(events, ensure_ascii=False)
 
 
@@ -167,6 +200,11 @@ def _strip_code_fences(raw: str) -> str:
     arr_match = re.search(r"\[.*\]", cleaned, re.DOTALL)
     if arr_match:
         return arr_match.group(0)
+    if cleaned.startswith("["):
+        # Recover complete JSON objects if LLM output was truncated mid-array
+        objs = re.findall(r"\{[^{}]*\}", cleaned)
+        if objs:
+            return "[" + ",".join(objs) + "]"
     return cleaned
 
 

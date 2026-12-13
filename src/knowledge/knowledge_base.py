@@ -117,6 +117,17 @@ def extract_initial_facts(
                         )
                     )
 
+    if ordered and (consecutive_active_days == 0 or total_weekly_hours == 0.0):
+        active_dates = sorted({ev.start_at.date() for ev in ordered})
+        streak, max_streak = 0, 0
+        prev_d = None
+        for d in active_dates:
+            streak = streak + 1 if (prev_d is not None and (d - prev_d).days == 1) else 1
+            max_streak = max(max_streak, streak)
+            prev_d = d
+        consecutive_active_days = max(consecutive_active_days, max_streak)
+        total_weekly_hours = max(total_weekly_hours, sum(ev.duration_minutes / 60.0 for ev in ordered))
+
     if consecutive_active_days >= 6 and total_weekly_hours >= 45.0:
         facts.append(
             Fact(

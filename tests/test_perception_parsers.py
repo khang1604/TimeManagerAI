@@ -120,3 +120,15 @@ def test_parse_schedule_text_repairs_overnight_and_000_tz() -> None:
     assert events[0].student_id == "SV009"
     assert events[0].event_type == "work"
     assert events[0].end_at.day == 8
+
+
+def test_parse_7_day_conversational_schedule_fallback() -> None:
+    """Offline fallback parses 7-day Vietnamese chat with 'rưỡi', '8h-12h', and multi-day ranges."""
+    text = (
+        "thứ 2 học AI khá nặng từ 7 rưỡi đến 11 rưỡi ở Campus rồi chạy qua Store_Q1 làm 11 rưỡi tới 3 rưỡi chiều; "
+        "thứ 3 đến thứ 6 ngày nào cũng học 8h-12h ở Campus và làm tối 18h-22h ở Store_Q1; "
+        "thứ 7 làm ca đêm 22h đến 2h sáng ở Store_Q1; chủ nhật học nhóm 14h-17h"
+    )
+    events = parse_schedule_text(text)
+    assert len(events) == 12
+    assert {e.start_at.date().day for e in events} == {7, 8, 9, 10, 11, 12, 13}
