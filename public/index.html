@@ -263,201 +263,6 @@
       });
     }
 
-    function offlineFallbackResponse(text, includeAlt) {
-      const trimmed = text.trim();
-      const events = [];
-
-      // 1. Parse pasted CSV if present
-      if (trimmed.toLowerCase().startsWith('event_id,')) {
-        const lines = trimmed.split(/\r?\n/).slice(1).filter(Boolean);
-        lines.forEach((line, idx) => {
-          const cols = line.split(',');
-          if (cols.length >= 6) {
-            events.push({
-              title: cols[2] || `Sự kiện ${idx + 1}`,
-              event_type: cols[3] || 'work',
-              start_at: cols[4],
-              end_at: cols[5],
-              difficulty: cols[6] ? Number(cols[6]) : null,
-              location_id: cols[7] || null,
-            });
-          }
-        });
-      } else {
-        // 2. Parse Vietnamese text (supports HH:MM, 8h-12h, 7 rưỡi, and multi-day ranges thứ 2..CN)
-        const segments = trimmed.split(/,(?![^()]*\))|[;\n]+/).filter(Boolean);
-        const timeRe = /(\d{1,2})(?:[:h](\d{2})|h|\s*rưỡi|\s*giờ)?\s*(rưỡi)?\s*[-–đếntới]+\s*(\d{1,2})(?:[:h](\d{2})|h|\s*rưỡi|\s*giờ)?\s*(rưỡi)?(?:\s*(chiều|tối|đêm|sáng))?/i;
-        const detectDays = (seg) => {
-          const low = seg.toLowerCase();
-          const rm = low.match(/thứ\s*([2-7])\s*(?:đến|tới|-)\s*thứ\s*([2-7])/);
-          if (rm) {
-            const d1 = Number(rm[1]), d2 = Number(rm[2]);
-            if (d1 <= d2) return Array.from({ length: d2 - d1 + 1 }, (_, k) => d1 - 2 + k);
-          }
-          if (/chủ nhật|\bcn\b/.test(low)) return [6];
-          const sm = low.match(/thứ\s*([2-7])/);
-          return sm ? [Number(sm[1]) - 2] : [0];
-        };
-        segments.forEach((seg) => {
-          const days = detectDays(seg);
-          const segLocM = seg.match(/(?:tại|ở)\s+([A-Za-z0-9_]+)/i);
-          const segLoc = segLocM ? segLocM[1] : null;
-          const parts = seg.split(/\s+(?:rồi|và)\s+/i);
-          parts.forEach((part, idx) => {
-            const m = part.match(timeRe);
-            if (!m) return;
-            let sh = Number(m[1]);
-            const sm = (m[3] || /rưỡi/.test(part.slice(0, part.indexOf(m[4])))) ? 30 : Number(m[2] || 0);
-            let eh = Number(m[4]);
-            const em = (m[6] || /rưỡi/.test(part.slice(part.indexOf(m[4])))) ? 30 : Number(m[5] || 0);
-            const ampm = (m[7] || '').toLowerCase();
-            if ((ampm === 'chiều' || ampm === 'tối') && eh < 12) eh += 12;
-            if ((ampm === 'chiều' || ampm === 'tối') && sh <= 6) sh += 12;
-            if (eh < sh && eh < 12 && ampm === 'chiều') eh += 12;
-
-            const isWork = /làm|ca |shift|part-time/i.test(part);
-            const partLocM = part.match(/(?:tại|ở)\s+([A-Za-z0-9_]+)/i);
-            const loc = partLocM ? partLocM[1] : segLoc;
-            const cleanTitle = part
-              .replace(timeRe, '')
-              .replace(/(?:tại|ở)\s+[A-Za-z0-9_]+/i, '')
-              .replace(/^SV\d+\s*:?\s*/i, '')
-              .replace(/\s+/g, ' ')
-              .trim()
-              .replace(/^[,\-–:\s.]+|[,\-–:\s.]+$/g, '');
-
-            days.forEach((dOff) => {
-              const startDay = String(7 + dOff).padStart(2, '0');
-              const isOvernight = eh < sh;
-              const endDay = String(7 + dOff + (isOvernight ? 1 : 0)).padStart(2, '0');
-              events.push({
-                title: cleanTitle.slice(0, 48) || (isWork ? `Ca làm ${idx + 1}` : `Môn học ${idx + 1}`),
-                event_type: isWork ? 'work' : 'study',
-                start_at: `2026-12-${startDay}T${String(sh % 24).padStart(2, '0')}:${String(sm).padStart(2, '0')}:00+07:00`,
-                end_at: `2026-12-${endDay}T${String(eh % 24).padStart(2, '0')}:${String(em).padStart(2, '0')}:00+07:00`,
-                difficulty: /nặng|khó|độ khó\s*[45]/i.test(part) ? 5 : null,
-                location_id: loc,
-              });
-            });
-          });
-        });
-      }
-
-      if (!events.length && !trimmed.toLowerCase().startsWith('event_id,')) {
-        const lower = trimmed.toLowerCase();
-        const activeList = lastProposed.length ? lastProposed : getSavedSchedule();
-        let reply = 'Mình đang ở chế độ cơ bản (máy chủ AI chưa kết nối). Bạn có thể nhập lịch kèm giờ (vd: 07:30-11:30 tại Campus) hoặc bật Colab GPU để trò chuyện tự nhiên hơn.';
-        if (lower.includes('bỏ') || lower.includes('bớt') || lower.includes('mệt') || lower.includes('quá tải')) {
-          if (activeList.length) {
-            const nightOrHeavy = activeList.filter(e => Number(e.start_at.slice(11, 13)) >= 21 || Number(e.end_at.slice(11, 13)) >= 22);
-            reply = nightOrHeavy.length
-              ? `Dựa trên lịch hiện tại (${activeList.length} buổi), bạn nên cân nhắc giảm bớt ${nightOrHeavy.map(e => `${e.title} (${e.start_at.slice(11, 16)}–${e.end_at.slice(11, 16)})`).join(', ')} để có thêm thời gian ngủ và phục hồi.`
-              : `Lịch hiện tại có ${activeList.length} buổi; bạn nên ưu tiên giữ các môn học cố định và dời bớt ca làm sát giờ học.`;
-          } else {
-            reply = 'Bạn chưa nhập lịch tuần này nên mình chưa biết ca nào cần bỏ bớt. Hãy nhập lịch hoặc bấm nút gợi ý ở trên để mình xem giúp nhé!';
-          }
-        } else if (lower.includes('tại sao') || lower.includes('vì sao') || lower.includes('đệm')) {
-          reply = 'Giữa hai buổi ở địa điểm khác nhau cần ít nhất 20 phút di chuyển và 45–60 phút nghỉ ngơi để tránh bị mệt và trễ giờ.';
-        } else if (lower.includes('làm được gì') || lower.includes('giúp gì') || lower.includes('chức năng')) {
-          reply = 'Mình giúp bạn kiểm tra trùng lịch, tính thời gian di chuyển/nghỉ ngơi, gợi ý ca thay thế phù hợp và cảnh báo nếu lịch tuần quá dày.';
-        }
-        return { is_chat: true, explanation_vi: reply };
-      }
-
-      // Merge with saved schedule so new events are checked against saved ones automatically
-      const savedEvents = getSavedSchedule();
-      const allEvents = [...savedEvents.map(e => ({ ...e, is_saved: true })), ...events];
-
-      // 3. Deterministic conflict & rule checks in browser
-      const violations = [];
-      const toMin = (iso) => {
-        const d = new Date(iso);
-        return d.getTime() / 60000;
-      };
-      allEvents.forEach(e => {
-        if (!e.location_id) {
-          violations.push({ rule_id: 'R07', conclusion: 'Thiếu địa điểm', message: `Sự kiện "${e.title}" chưa có địa điểm để tính thời gian di chuyển.` });
-        }
-      });
-
-      const sorted = [...allEvents].sort((a, b) => toMin(a.start_at) - toMin(b.start_at));
-      let needsReschedule = false;
-      for (let i = 0; i < sorted.length - 1; i++) {
-        const a = sorted[i], b = sorted[i + 1];
-        if (toMin(a.start_at) < toMin(b.end_at) && toMin(b.start_at) < toMin(a.end_at)) {
-          violations.push({ rule_id: 'R01', conclusion: 'Trùng lịch', message: `"${a.title}" trùng giờ với "${b.title}".` });
-          needsReschedule = true;
-        } else {
-          const gap = toMin(b.start_at) - toMin(a.end_at);
-          const sameDay = a.start_at.slice(0, 10) === b.start_at.slice(0, 10);
-          if (sameDay && gap <= 180 && a.location_id && b.location_id) {
-            const tMove = a.location_id === b.location_id ? 0 : 20;
-            const reqRest = a.difficulty >= 4 ? 60 : 45;
-            if (gap < tMove) {
-              violations.push({ rule_id: 'R03', conclusion: 'Thiếu thời gian di chuyển', message: `Đệm ${gap} phút nhỏ hơn thời gian di chuyển ${tMove} phút.` });
-              needsReschedule = true;
-            } else if (gap - tMove < reqRest) {
-              violations.push({ rule_id: 'R02', conclusion: 'Thiếu thời gian nghỉ', message: `Đệm hiệu dụng ${gap - tMove} phút nhỏ hơn mức nghỉ tối thiểu ${reqRest} phút.` });
-            }
-          }
-        }
-      }
-
-      const dayTotals = {};
-      allEvents.forEach((e) => {
-        const dKey = e.start_at.slice(0, 10);
-        dayTotals[dKey] = (dayTotals[dKey] || 0) + (toMin(e.end_at) - toMin(e.start_at)) / 60;
-      });
-      const maxDayHours = Math.max(0, ...Object.values(dayTotals));
-      const activeDays = Object.keys(dayTotals).length;
-      if (maxDayHours >= 10) {
-        violations.push({ rule_id: 'R05', conclusion: 'Tải ngày cao', message: `Có ngày tổng thời gian học và làm lên tới ${maxDayHours.toFixed(1)} giờ.` });
-      }
-      if (activeDays >= 6) {
-        violations.push({ rule_id: 'R05', conclusion: 'Quá tải tích lũy', message: `Tuần này bạn học và làm liên tục ${activeDays} ngày, nhớ dành thời gian nghỉ ngơi nhé.` });
-      }
-
-      const proposed = allEvents.map(e => ({ ...e }));
-      let appliedAlt = false;
-      if (needsReschedule && includeAlt) {
-        const idx = proposed.findIndex(e => !e.is_saved && e.event_type === 'work');
-        if (idx >= 0) {
-          const altStart = toMin('2026-12-07T13:00:00+07:00');
-          const altEnd = toMin('2026-12-07T17:00:00+07:00');
-          const altOverlaps = proposed.some((ev, i) => i !== idx && toMin(ev.start_at) < altEnd && altStart < toMin(ev.end_at));
-          if (!altOverlaps) {
-            proposed[idx] = {
-              ...proposed[idx],
-              title: 'Ca thay thế',
-              start_at: '2026-12-07T13:00:00+07:00',
-              end_at: '2026-12-07T17:00:00+07:00',
-              location_id: proposed[idx].location_id || 'Store_Q1',
-            };
-            appliedAlt = true;
-          } else {
-            violations.push({ rule_id: 'R06', conclusion: 'Chưa có ca trống phù hợp', message: 'Ca thay thế 13:00–17:00 trùng với sự kiện khác trong ngày.' });
-          }
-        }
-      }
-
-      const summary = violations.length
-        ? `Phát hiện ${violations.length} lưu ý về lịch trình.${appliedAlt ? ' Đã đề xuất chuyển sang ca thay thế 13:00–17:00.' : ''}`
-        : 'Lịch hợp lệ, không phát hiện xung đột hay thiếu thời gian nghỉ.';
-      return {
-        before_events: allEvents,
-        proposed_events: proposed,
-        violations,
-        overload_before: {
-          top_shap_factors: [
-            { feature: 'Thời gian nghỉ thiếu', shap_value: needsReschedule ? 0.42 : 0.08 },
-            { feature: 'Tỷ trọng môn nặng', shap_value: allEvents.some(e => (e.difficulty || 0) >= 4) ? 0.28 : 0.10 },
-            { feature: 'Tổng giờ 3 ngày', shap_value: 0.19 },
-          ],
-        },
-        explanation_vi: `${summary} Bạn có muốn lưu lịch này không?`,
-      };
-    }
-
     async function handleSend(text) {
       addMsg('user', text);
       const historyPayload = chatHistory.slice(-8);
@@ -491,7 +296,7 @@
         } catch {}
       }
       loadingEl.remove();
-      renderResult(offlineFallbackResponse(text, includeAlt));
+      addMsg('assistant', 'Không thể kết nối tới máy chủ AI. Vui lòng kiểm tra Colab T4 đang chạy và thử lại.');
     }
 
     document.getElementById('textInput').addEventListener('keydown', (e) => {
@@ -551,7 +356,7 @@
         } catch {}
       }
       loadingEl.remove();
-      renderResult(offlineFallbackResponse('07:30-11:30 Campus, 11:30-15:30 Store_Q1', true));
+      addMsg('assistant', 'Không thể kết nối tới máy chủ AI để phân tích ảnh. Vui lòng kiểm tra Colab T4 đang chạy và thử lại.');
     };
 
     document.getElementById('confirmBtn').onclick = async () => {

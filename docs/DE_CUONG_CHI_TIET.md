@@ -72,16 +72,16 @@
 `event_id`, `student_id`, `title`, `event_type` (`study` | `work` | `personal`), `start_at` (ISO-8601 có timezone, vd `2026-12-07T07:30:00+07:00`), `end_at`, `difficulty` (`1–5`, không suy đoán nếu thiếu), `location_id`, `is_fixed`, `priority` (`1` cao nhất), `source`, `status` (`confirmed` | `draft`).
 
 ### Cấu trúc mã nguồn dự kiến
-- `app.py`, `requirements.txt`, `README.md`, `.env.example`
+- `public/index.html`, `api/schedule.js`, `src/api/server.py`, `requirements.txt`, `package.json`, `vercel.json`, `README.md`, `.env.example`
 - `src/agent/controller.py`
 - `src/perception/`: `vision_parser.py`, `text_parser.py`, `schemas.py`
 - `src/graph/`: `conflict_graph.py`, `greedy_coloring.py`
 - `src/knowledge/`: `semantic_network.py`, `knowledge_base.py`, `forward_chaining.py`, `rules.json`
 - `src/optimization/`: `greedy.py`, `hill_climbing.py`, `cp_sat_solver.py`
 - `src/machine_learning/`: `features.py`, `naive_bayes.py`, `kmeans.py`, `xgboost_model.py`, `train.py`, `explain.py`
-- `src/database/repository.py` (SQLite)
-- `scripts/`: `generate_dataset.py`, `preprocess_data.py`, `download_datasets.py`
-- `experiments/`: `graph_benchmark.py`, `solver_benchmark.py`, `ml_benchmark.py`, `ablation_study.py`
+- `src/database/repository.py` (SQLite / Neon Postgres)
+- `scripts/`: `generate_dataset.py`, `preprocess_data.py`, `generate_multimodal_cases.py`
+- `experiments/`: `graph_benchmark.py`, `solver_benchmark.py`, `ml_benchmark.py`, `ablation_study.py`, `vision_benchmark.py`
 
 ---
 
