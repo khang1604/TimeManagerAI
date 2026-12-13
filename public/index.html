@@ -29,13 +29,6 @@
   <main class="flex-1 max-w-[1560px] w-full mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
     <!-- Chat Column -->
     <section class="lg:col-span-6 flex flex-col bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden h-[84vh]">
-      <div class="px-4 py-3 border-b border-slate-800 flex flex-wrap gap-2">
-        <button data-preset="1130" class="preset-btn text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700">Kiểm tra trùng ca</button>
-        <button data-preset="tc07" class="preset-btn text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700">Ca thiếu địa điểm</button>
-        <button data-preset="tc08" class="preset-btn text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700">Ca làm qua đêm</button>
-        <button data-preset="overload" class="preset-btn text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700">Lịch tuần nhiều cảnh báo</button>
-      </div>
-
       <div id="chatBox" class="flex-1 overflow-y-auto overflow-x-hidden p-4 space-y-3 text-sm">
         <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-3">
           <p class="font-semibold text-sky-400 mb-1">Trợ lý TimeManager AI</p>
@@ -53,10 +46,6 @@
           <label class="cursor-pointer inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700 text-slate-200">
             <span>Tải CSV</span>
             <input id="csvInput" type="file" accept=".csv" class="hidden" />
-          </label>
-          <input id="personInput" type="text" value="An" placeholder="Tên trong bảng" class="w-28 bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-slate-200" />
-          <label class="inline-flex items-center gap-1">
-            <input id="altCheck" type="checkbox" checked class="accent-sky-500" /> Ca thay thế 13:00
           </label>
         </div>
         <div class="flex gap-2 items-end">
@@ -484,7 +473,7 @@
       chatHistory.push({ role: 'user', content: text });
       const loadingEl = addMsg('assistant', 'Đang xử lý...', 'loadingMsg');
       const url = backendInput.value.trim().replace(/\/$/, '');
-      const includeAlt = document.getElementById('altCheck').checked;
+      const includeAlt = true;
       const combinedContext = [...getSavedSchedule(), ...lastProposed]
         .map(({ is_saved, ...rest }) => rest)
         .filter((ev, idx, arr) => arr.findIndex(x => x.start_at === ev.start_at && x.title === ev.title) === idx);
@@ -544,30 +533,21 @@
       handleSend(txt);
     };
 
-    document.querySelectorAll('.preset-btn').forEach(btn => {
-      btn.onclick = () => {
-        const p = btn.dataset.preset;
-        if (p === '1130') handleSend('SV001 học môn AI (độ khó 5, cố định) 07:30-11:30 tại Campus, ca làm 11:30-15:30 tại Store_Q1.');
-        if (p === 'tc07') handleSend('SV001 ca làm 13:00-17:00');
-        if (p === 'tc08') handleSend('SV001 ca đêm 22:00-02:00 tại Store_Q1');
-        if (p === 'overload') handleSend('Tuần này mình kín lịch cả 7 ngày: thứ 2 học AI (độ khó 5, cố định) 07:30-11:30 tại Campus rồi làm 11:30-15:30 tại Store_Q1; thứ 3 đến thứ 6 học 08:00-12:00 tại Campus và làm tối 18:00-22:00 tại Store_Q1; thứ 7 làm ca đêm 22:00-02:00 tại Store_Q1; chủ nhật học nhóm 14:00-17:00.');
-      };
-    });
-
     document.getElementById('imageInput').onchange = async (e) => {
       const file = e.target.files[0];
       if (!file) return;
       e.target.value = '';
-      addMsg('user', `[Upload ảnh bảng phân ca: ${file.name}]`);
+      const targetPerson = (window.prompt('Nhập tên nhân viên cần lọc trong bảng:', 'An') || 'An').trim();
+      addMsg('user', `[Tải ảnh bảng phân ca: ${file.name} — Nhân viên: ${targetPerson}]`);
       const loadingEl = addMsg('assistant', 'Đang đọc ảnh bảng phân ca và phân tích...', 'loadingImg');
       const url = backendInput.value.trim().replace(/\/$/, '');
       if (url) {
         try {
           const fd = new FormData();
           fd.append('file', file);
-          fd.append('target_person', document.getElementById('personInput').value || 'An');
+          fd.append('target_person', targetPerson);
           fd.append('student_id', 'SV001');
-          fd.append('include_alt', document.getElementById('altCheck').checked);
+          fd.append('include_alt', 'true');
           fd.append('use_gpu', 'true');
           const res = await fetch(`${url}/api/analyze-image`, {
             method: 'POST',
@@ -582,7 +562,7 @@
         } catch {}
       }
       loadingEl.remove();
-      renderResult(offlineFallbackResponse('07:30-11:30 Campus, 11:30-15:30 Store_Q1', document.getElementById('altCheck').checked));
+      renderResult(offlineFallbackResponse('07:30-11:30 Campus, 11:30-15:30 Store_Q1', true));
     };
 
     document.getElementById('confirmBtn').onclick = async () => {
