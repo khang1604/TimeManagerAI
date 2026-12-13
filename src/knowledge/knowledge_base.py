@@ -88,16 +88,17 @@ def extract_initial_facts(
                     Fact(
                         predicate="InsufficientTravel",
                         involved_events=(ev_a.event_id, ev_b.event_id),
-                        detail=f"Đệm {gap_min:.0f} phút < di chuyển {t_move:.0f} phút.",
+                        detail=f"chỉ có {gap_min:.0f} phút trống trong khi cần khoảng {t_move:.0f} phút đi lại",
                     )
                 )
 
             if (gap_min - t_move) < req_rest:
+                avail_rest = max(0.0, gap_min - t_move)
                 facts.append(
                     Fact(
                         predicate="ShortGap",
                         involved_events=(ev_a.event_id, ev_b.event_id),
-                        detail=f"Đệm hiệu dụng {gap_min - t_move:.0f} phút < nghỉ {req_rest:.0f} phút.",
+                        detail=f"chỉ còn khoảng {avail_rest:.0f} phút nghỉ (nên nghỉ tầm {req_rest:.0f} phút)",
                     )
                 )
                 if ev_a.is_heavy_study and ev_b.event_type == "work":
@@ -105,14 +106,14 @@ def extract_initial_facts(
                         Fact(
                             predicate="HeavyCourse",
                             involved_events=(ev_a.event_id, ev_b.event_id),
-                            detail=f"Môn nặng '{ev_a.title}'.",
+                            detail="",
                         )
                     )
                     facts.append(
                         Fact(
                             predicate="ConsecutiveWork",
                             involved_events=(ev_a.event_id, ev_b.event_id),
-                            detail=f"Ca làm liền sau '{ev_b.title}'.",
+                            detail="",
                         )
                     )
 

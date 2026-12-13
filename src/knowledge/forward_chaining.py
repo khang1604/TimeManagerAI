@@ -43,9 +43,10 @@ def run_forward_chaining(
                 if all(p in scope_facts for p in premises):
                     fired_keys.add((rule_id, scope))
                     changed = True
-                    details = "; ".join(
+                    details = ", ".join(
                         scope_facts[p].detail for p in premises if scope_facts[p].detail
                     )
+                    msg = f"{rule['description']}" if not details else f"{str(rule['description']).rstrip('.')} ({details})."
                     if conclusion not in scope_facts:
                         scope_facts[conclusion] = Fact(
                             predicate=conclusion,
@@ -58,7 +59,7 @@ def run_forward_chaining(
                             conclusion=conclusion,
                             severity=str(rule["severity"]),  # type: ignore[arg-type]
                             involved_events=list(scope),
-                            message=f"{rule['description']} ({details})".strip(),
+                            message=msg.strip(),
                             trace=[f"{'+'.join(premises)} -> {conclusion} ({rule_id})"],
                         )
                     )
