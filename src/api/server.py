@@ -133,14 +133,23 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
 
     if _is_conversational_query(raw):
         saved = ScheduleRepository().list_student_events(req.student_id)
+        context_events: list[ScheduleEvent] = list(saved)
+        for raw_ev in req.saved_events:
+            try:
+                ev = ScheduleEvent.model_validate(raw_ev)
+                if all(e.event_id != ev.event_id for e in context_events):
+                    context_events.append(ev)
+            except Exception:
+                continue
         saved_summary = ", ".join(
-            f"{e.title} ({e.start_at.strftime('%H:%M')}-{e.end_at.strftime('%H:%M')})" for e in saved
+            f"{e.title} ({e.start_at.strftime('%d/%m %H:%M')}-{e.end_at.strftime('%H:%M')}, {e.location_id or 'chưa rõ địa điểm'})"
+            for e in context_events
         ) or "chưa có sự kiện nào"
         if backend is not None and hasattr(backend, "generate_text"):
             reply = backend.generate_text(
-                "Bạn là trợ lý TimeManager AI thân thiện, tự nhiên, xưng 'mình' hoặc 'tôi' với sinh viên, "
-                "trả lời tiếng Việt ngắn gọn và hữu ích. Nếu người dùng hỏi về lịch, hãy dựa vào lịch đã lưu bên dưới.",
-                f"Lịch đã lưu hiện tại của {req.student_id}: {saved_summary}.\nTin nhắn hiện tại: {raw}",
+                "Bạn là trợ lý TimeManager AI thân thiện, tự nhiên, trả lời tiếng Việt ngắn gọn, rõ ràng như người thật. "
+                "Hãy dựa vào lịch hiện tại bên dưới để tư vấn cụ thể (vd: khuyên bỏ ca muộn, ca đêm, hoặc ca thiếu thời gian di chuyển).",
+                f"Lịch hiện tại của sinh viên: {saved_summary}.\nCâu hỏi: {raw}",
                 history=req.history,
             )
         else:

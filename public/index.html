@@ -349,11 +349,21 @@
 
       if (!events.length && !trimmed.toLowerCase().startsWith('event_id,')) {
         const lower = trimmed.toLowerCase();
-        let reply = 'Chào bạn! Hãy nhập lịch học và ca làm kèm khung giờ (vd: "học AI 07:30-11:30 tại Campus, ca làm 11:30-15:30 tại Store_Q1") hoặc tải ảnh/CSV để tôi phân tích xung đột và đề xuất lịch tối ưu.';
-        if (lower.includes('tại sao') || lower.includes('vì sao') || lower.includes('đệm')) {
-          reply = 'Hệ thống yêu cầu tối thiểu 20 phút di chuyển giữa 2 địa điểm khác nhau và 45–60 phút nghỉ ngơi (60 phút sau môn học nặng). Nếu khoảng trống nhỏ hơn mức này, hệ thống sẽ cảnh báo và đề xuất ca thay thế phù hợp.';
+        const activeList = lastProposed.length ? lastProposed : getSavedSchedule();
+        let reply = 'Mình đang ở chế độ cơ bản (máy chủ AI chưa kết nối). Bạn có thể nhập lịch kèm giờ (vd: 07:30-11:30 tại Campus) hoặc bật Colab GPU để trò chuyện tự nhiên hơn.';
+        if (lower.includes('bỏ') || lower.includes('bớt') || lower.includes('mệt') || lower.includes('quá tải')) {
+          if (activeList.length) {
+            const nightOrHeavy = activeList.filter(e => Number(e.start_at.slice(11, 13)) >= 21 || Number(e.end_at.slice(11, 13)) >= 22);
+            reply = nightOrHeavy.length
+              ? `Dựa trên lịch hiện tại (${activeList.length} buổi), bạn nên cân nhắc giảm bớt ${nightOrHeavy.map(e => `${e.title} (${e.start_at.slice(11, 16)}–${e.end_at.slice(11, 16)})`).join(', ')} để có thêm thời gian ngủ và phục hồi.`
+              : `Lịch hiện tại có ${activeList.length} buổi; bạn nên ưu tiên giữ các môn học cố định và dời bớt ca làm sát giờ học.`;
+          } else {
+            reply = 'Bạn chưa nhập lịch tuần này nên mình chưa biết ca nào cần bỏ bớt. Hãy nhập lịch hoặc bấm nút gợi ý ở trên để mình xem giúp nhé!';
+          }
+        } else if (lower.includes('tại sao') || lower.includes('vì sao') || lower.includes('đệm')) {
+          reply = 'Giữa hai buổi ở địa điểm khác nhau cần ít nhất 20 phút di chuyển và 45–60 phút nghỉ ngơi để tránh bị mệt và trễ giờ.';
         } else if (lower.includes('làm được gì') || lower.includes('giúp gì') || lower.includes('chức năng')) {
-          reply = 'Tôi có thể: (1) Đọc lịch từ văn bản, ảnh bảng phân ca, CSV; (2) Phát hiện trùng lịch, thiếu thời gian di chuyển/nghỉ ngơi; (3) Đề xuất ca thay thế tối ưu; (4) Dự báo nguy cơ quá tải và lưu lịch vào cơ sở dữ liệu.';
+          reply = 'Mình giúp bạn kiểm tra trùng lịch, tính thời gian di chuyển/nghỉ ngơi, gợi ý ca thay thế phù hợp và cảnh báo nếu lịch tuần quá dày.';
         }
         return { is_chat: true, explanation_vi: reply };
       }
@@ -459,6 +469,9 @@
       const loadingEl = addMsg('assistant', 'Đang xử lý...', 'loadingMsg');
       const url = backendInput.value.trim().replace(/\/$/, '');
       const includeAlt = document.getElementById('altCheck').checked;
+      const combinedContext = [...getSavedSchedule(), ...lastProposed]
+        .map(({ is_saved, ...rest }) => rest)
+        .filter((ev, idx, arr) => arr.findIndex(x => x.start_at === ev.start_at && x.title === ev.title) === idx);
       if (url) {
         try {
           const res = await fetch(`${url}/api/analyze-text`, {
@@ -470,7 +483,7 @@
               include_alt: includeAlt,
               use_gpu: true,
               history: historyPayload,
-              saved_events: getSavedSchedule().map(({ is_saved, ...rest }) => rest),
+              saved_events: combinedContext,
             }),
             signal: AbortSignal.timeout(60000),
           });
