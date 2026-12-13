@@ -163,9 +163,9 @@ class TimeManagerController:
         if "MissingLocationClarification" in predicates:
             lines.append("Thiếu thông tin địa điểm cho một số sự kiện; vui lòng bổ sung để tính di chuyển.")
         if violations:
-            lines.append("Phát hiện cảnh báo từ Rule Engine:")
+            lines.append("Phát hiện lưu ý về lịch trình:")
             for v in violations[:4]:
-                lines.append(f"- [{v.rule_id} -> {v.conclusion}] {v.message}")
+                lines.append(f"- {v.message}")
         else:
             lines.append("Không phát hiện xung đột cứng hay thiếu đệm nghỉ.")
 

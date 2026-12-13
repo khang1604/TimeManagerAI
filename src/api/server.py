@@ -87,6 +87,7 @@ class AnalyzeTextRequest(BaseModel):
     include_alt: bool = True
     use_gpu: bool = True
     history: list[dict[str, str]] = []
+    saved_events: list[dict[str, Any]] = []
 
 
 class ConfirmRequest(BaseModel):
@@ -181,15 +182,24 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
             parsed = parse_schedule_text(raw, backend=None)
             backend = None
 
+    saved_objs: list[ScheduleEvent] = []
+    for raw_saved in req.saved_events:
+        try:
+            saved_objs.append(ScheduleEvent.model_validate(raw_saved))
+        except Exception:
+            continue
+    seen_eids = {e.event_id for e in saved_objs}
+    merged_events = saved_objs + [e for e in parsed if e.event_id not in seen_eids]
+
     # Use deterministic Vietnamese explanation (fast, zero second-pass LLM latency)
     controller = TimeManagerController(nlg_backend=None)
     resp = controller.analyze_and_propose(
         student_id=req.student_id,
-        events=parsed,
+        events=merged_events,
         available_shifts=_default_candidates(req.include_alt),
         target_shifts=1,
     )
-    return _serialize_response(parsed, resp)
+    return _serialize_response(merged_events, resp)
 
 
 @app.post("/api/analyze-image")
