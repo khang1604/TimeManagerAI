@@ -33,6 +33,7 @@
         <button data-preset="1130" class="preset-btn text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700">Kiểm tra trùng ca</button>
         <button data-preset="tc07" class="preset-btn text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700">Ca thiếu địa điểm</button>
         <button data-preset="tc08" class="preset-btn text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700">Ca làm qua đêm</button>
+        <button data-preset="overload" class="preset-btn text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700">Lịch tuần nhiều cảnh báo</button>
       </div>
 
       <div id="chatBox" class="flex-1 overflow-y-auto overflow-x-hidden p-4 space-y-3 text-sm">
@@ -481,6 +482,7 @@
         if (p === '1130') handleSend('SV001 học môn AI (độ khó 5, cố định) 07:30-11:30 tại Campus, ca làm 11:30-15:30 tại Store_Q1.');
         if (p === 'tc07') handleSend('SV001 ca làm 13:00-17:00');
         if (p === 'tc08') handleSend('SV001 ca đêm 22:00-02:00 tại Store_Q1');
+        if (p === 'overload') handleSend('Tuần này mình kín lịch cả 7 ngày: thứ 2 học AI (độ khó 5, cố định) 07:30-11:30 tại Campus rồi làm 11:30-15:30 tại Store_Q1; thứ 3 đến thứ 6 học 08:00-12:00 tại Campus và làm tối 18:00-22:00 tại Store_Q1; thứ 7 làm ca đêm 22:00-02:00 tại Store_Q1; chủ nhật học nhóm 14:00-17:00.');
       };
     });
 
