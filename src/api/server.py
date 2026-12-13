@@ -148,7 +148,8 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
         if backend is not None and hasattr(backend, "generate_text"):
             reply = backend.generate_text(
                 "Bạn là trợ lý TimeManager AI thân thiện, tự nhiên, trả lời tiếng Việt ngắn gọn, rõ ràng như người thật. "
-                "Hãy dựa vào lịch hiện tại bên dưới để tư vấn cụ thể (vd: khuyên bỏ ca muộn, ca đêm, hoặc ca thiếu thời gian di chuyển).",
+                "Chỉ viết văn xuôi/gạch đầu dòng thuần túy, KHÔNG dùng emoji/icon và KHÔNG dùng ký hiệu Markdown như ** hay ##. "
+                "Hãy dựa vào lịch hiện tại bên dưới để tư vấn cụ thể.",
                 f"Lịch hiện tại của sinh viên: {saved_summary}.\nCâu hỏi: {raw}",
                 history=req.history,
             )
