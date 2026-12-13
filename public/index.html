@@ -198,20 +198,22 @@
       return div;
     }
 
-    function formatDayTime(startIso, endIso) {
+    function formatDayLabel(startIso) {
       const d = new Date(startIso);
+      if (Number.isNaN(d.getTime())) return startIso.slice(0, 10);
       const dayNames = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
-      const dayLbl = Number.isNaN(d.getTime()) ? '' : `${dayNames[d.getDay()]} · `;
-      return `${dayLbl}${startIso.slice(11, 16)}–${endIso.slice(11, 16)}`;
+      const dd = String(d.getDate()).padStart(2, '0');
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      return `${dayNames[d.getDay()]} · ${dd}/${mm}`;
     }
 
     function renderEvents(elId, events) {
       const el = document.getElementById(elId);
       if (!events || !events.length) { el.textContent = 'Không có sự kiện.'; return; }
-      el.innerHTML = '<table class="w-full text-left border-collapse"><thead><tr class="border-b border-slate-700 text-slate-400"><th class="py-1">Sự kiện</th><th>Thời gian</th><th>Địa điểm</th></tr></thead><tbody>' +
+      el.innerHTML = '<table class="w-full text-left border-collapse"><thead><tr class="border-b border-slate-700 text-slate-400"><th class="py-1">Sự kiện</th><th>Ngày</th><th>Giờ</th><th>Địa điểm</th></tr></thead><tbody>' +
         events.map(e => {
           const loc = (!e.location_id || e.location_id === 'null') ? 'Chưa rõ' : e.location_id;
-          return `<tr class="border-b border-slate-800"><td class="py-1 font-medium text-slate-200">${escapeHtml(e.title)}</td><td>${escapeHtml(formatDayTime(e.start_at, e.end_at))}</td><td>${escapeHtml(loc)}</td></tr>`;
+          return `<tr class="border-b border-slate-800"><td class="py-1 font-medium text-slate-200">${escapeHtml(e.title)}</td><td class="text-slate-300 whitespace-nowrap pr-2">${escapeHtml(formatDayLabel(e.start_at))}</td><td class="whitespace-nowrap pr-2">${escapeHtml(e.start_at.slice(11, 16))}–${escapeHtml(e.end_at.slice(11, 16))}</td><td>${escapeHtml(loc)}</td></tr>`;
         }).join('') +
         '</tbody></table>';
     }
