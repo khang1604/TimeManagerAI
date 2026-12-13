@@ -288,31 +288,61 @@
           }
         });
       } else {
-        // 2. Parse any HH:MM-HH:MM segments from Vietnamese text (do not split inside parentheses)
+        // 2. Parse Vietnamese text (supports HH:MM, 8h-12h, 7 rưỡi, and multi-day ranges thứ 2..CN)
         const segments = trimmed.split(/,(?![^()]*\))|[;\n]+/).filter(Boolean);
-        const timeRe = /(\d{1,2})[:h](\d{2})\s*[-–đến]+\s*(\d{1,2})[:h](\d{2})/;
-        segments.forEach((seg, idx) => {
-          const m = seg.match(timeRe);
-          if (!m) return;
-          const sh = m[1].padStart(2, '0'), sm = m[2];
-          const eh = m[3].padStart(2, '0'), em = m[4];
-          const isOvernight = Number(eh) < Number(sh);
-          const isWork = /làm|ca |shift|part-time/i.test(seg);
-          const locMatch = seg.match(/(?:tại|ở)\s+([A-Za-z0-9_]+)/i);
-          const cleanTitle = seg
-            .replace(timeRe, '')
-            .replace(/(?:tại|ở)\s+[A-Za-z0-9_]+/i, '')
-            .replace(/^SV\d+\s*:?\s*/i, '')
-            .replace(/\s+/g, ' ')
-            .trim()
-            .replace(/^[,\-–:\s]+|[,\-–:\s]+$/g, '');
-          events.push({
-            title: cleanTitle.slice(0, 48) || (isWork ? `Ca làm ${idx + 1}` : `Môn học ${idx + 1}`),
-            event_type: isWork ? 'work' : 'study',
-            start_at: `2026-12-07T${sh}:${sm}:00+07:00`,
-            end_at: `2026-12-${isOvernight ? '08' : '07'}T${eh}:${em}:00+07:00`,
-            difficulty: /nặng|khó|độ khó\s*[45]/i.test(seg) ? 5 : null,
-            location_id: locMatch ? locMatch[1] : null,
+        const timeRe = /(\d{1,2})(?:[:h](\d{2})|h|\s*rưỡi|\s*giờ)?\s*(rưỡi)?\s*[-–đếntới]+\s*(\d{1,2})(?:[:h](\d{2})|h|\s*rưỡi|\s*giờ)?\s*(rưỡi)?(?:\s*(chiều|tối|đêm|sáng))?/i;
+        const detectDays = (seg) => {
+          const low = seg.toLowerCase();
+          const rm = low.match(/thứ\s*([2-7])\s*(?:đến|tới|-)\s*thứ\s*([2-7])/);
+          if (rm) {
+            const d1 = Number(rm[1]), d2 = Number(rm[2]);
+            if (d1 <= d2) return Array.from({ length: d2 - d1 + 1 }, (_, k) => d1 - 2 + k);
+          }
+          if (/chủ nhật|\bcn\b/.test(low)) return [6];
+          const sm = low.match(/thứ\s*([2-7])/);
+          return sm ? [Number(sm[1]) - 2] : [0];
+        };
+        segments.forEach((seg) => {
+          const days = detectDays(seg);
+          const segLocM = seg.match(/(?:tại|ở)\s+([A-Za-z0-9_]+)/i);
+          const segLoc = segLocM ? segLocM[1] : null;
+          const parts = seg.split(/\s+(?:rồi|và)\s+/i);
+          parts.forEach((part, idx) => {
+            const m = part.match(timeRe);
+            if (!m) return;
+            let sh = Number(m[1]);
+            const sm = (m[3] || /rưỡi/.test(part.slice(0, part.indexOf(m[4])))) ? 30 : Number(m[2] || 0);
+            let eh = Number(m[4]);
+            const em = (m[6] || /rưỡi/.test(part.slice(part.indexOf(m[4])))) ? 30 : Number(m[5] || 0);
+            const ampm = (m[7] || '').toLowerCase();
+            if ((ampm === 'chiều' || ampm === 'tối') && eh < 12) eh += 12;
+            if ((ampm === 'chiều' || ampm === 'tối') && sh <= 6) sh += 12;
+            if (eh < sh && eh < 12 && ampm === 'chiều') eh += 12;
+
+            const isWork = /làm|ca |shift|part-time/i.test(part);
+            const partLocM = part.match(/(?:tại|ở)\s+([A-Za-z0-9_]+)/i);
+            const loc = partLocM ? partLocM[1] : segLoc;
+            const cleanTitle = part
+              .replace(timeRe, '')
+              .replace(/(?:tại|ở)\s+[A-Za-z0-9_]+/i, '')
+              .replace(/^SV\d+\s*:?\s*/i, '')
+              .replace(/\s+/g, ' ')
+              .trim()
+              .replace(/^[,\-–:\s.]+|[,\-–:\s.]+$/g, '');
+
+            days.forEach((dOff) => {
+              const startDay = String(7 + dOff).padStart(2, '0');
+              const isOvernight = eh < sh;
+              const endDay = String(7 + dOff + (isOvernight ? 1 : 0)).padStart(2, '0');
+              events.push({
+                title: cleanTitle.slice(0, 48) || (isWork ? `Ca làm ${idx + 1}` : `Môn học ${idx + 1}`),
+                event_type: isWork ? 'work' : 'study',
+                start_at: `2026-12-${startDay}T${String(sh % 24).padStart(2, '0')}:${String(sm).padStart(2, '0')}:00+07:00`,
+                end_at: `2026-12-${endDay}T${String(eh % 24).padStart(2, '0')}:${String(em).padStart(2, '0')}:00+07:00`,
+                difficulty: /nặng|khó|độ khó\s*[45]/i.test(part) ? 5 : null,
+                location_id: loc,
+              });
+            });
           });
         });
       }
@@ -367,9 +397,18 @@
         }
       }
 
-      const totalHours = allEvents.reduce((acc, e) => acc + (toMin(e.end_at) - toMin(e.start_at)) / 60, 0);
-      if (totalHours >= 10) {
-        violations.push({ rule_id: 'R05', conclusion: 'Tải ngày cao', message: `Tổng thời gian hoạt động trong ngày đạt ${totalHours.toFixed(1)} giờ.` });
+      const dayTotals = {};
+      allEvents.forEach((e) => {
+        const dKey = e.start_at.slice(0, 10);
+        dayTotals[dKey] = (dayTotals[dKey] || 0) + (toMin(e.end_at) - toMin(e.start_at)) / 60;
+      });
+      const maxDayHours = Math.max(0, ...Object.values(dayTotals));
+      const activeDays = Object.keys(dayTotals).length;
+      if (maxDayHours >= 10) {
+        violations.push({ rule_id: 'R05', conclusion: 'Tải ngày cao', message: `Có ngày tổng thời gian học và làm lên tới ${maxDayHours.toFixed(1)} giờ.` });
+      }
+      if (activeDays >= 6) {
+        violations.push({ rule_id: 'R05', conclusion: 'Quá tải tích lũy', message: `Tuần này bạn học và làm liên tục ${activeDays} ngày, nhớ dành thời gian nghỉ ngơi nhé.` });
       }
 
       const proposed = allEvents.map(e => ({ ...e }));

@@ -177,10 +177,15 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
             f"Nếu lặp nhiều ngày (vd thứ 3 đến thứ 6), tách thành từng ngày: {raw}"
         )
         try:
-            parsed = parse_schedule_text(prompt if backend else raw, backend=backend)
+            # Fast-path deterministic extraction for clear time expressions; fall back to Qwen3-4B NLU for unstructured text
+            parsed = parse_schedule_text(raw, backend=None, default_student_id=req.student_id)
         except Exception:
-            parsed = parse_schedule_text(raw, backend=None)
-            backend = None
+            parsed = []
+        if not parsed and backend is not None:
+            try:
+                parsed = parse_schedule_text(prompt, backend=backend, default_student_id=req.student_id)
+            except Exception:
+                parsed = []
 
     saved_objs: list[ScheduleEvent] = []
     for raw_saved in req.saved_events:
@@ -203,7 +208,7 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
 
 
 @app.post("/api/analyze-image")
-async def analyze_image(
+def analyze_image(
     file: UploadFile = File(...),
     target_person: str = Form("An"),
     student_id: str = Form("SV001"),
@@ -216,7 +221,7 @@ async def analyze_image(
         from fastapi import HTTPException
 
         raise HTTPException(status_code=400, detail="Unsupported image format. Use PNG or JPG.")
-    content = await file.read()
+    content = file.file.read()
     if len(content) > 5 * 1024 * 1024:
         from fastapi import HTTPException
 
