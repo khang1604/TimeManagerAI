@@ -237,6 +237,47 @@ def _sanitize_extracted_item(
     return fixed
 
 
+def _expand_compact_items(
+    payload: list[dict[str, Any]],
+    base_date: str = "2026-12-07",
+) -> list[dict[str, Any]]:
+    """Expand compact LLM items using `days: [2..8]` and `start`/`end` into full ScheduleEvent dicts."""
+    base_day = datetime.strptime(base_date, "%Y-%m-%d").replace(tzinfo=TZ_VN)
+    expanded: list[dict[str, Any]] = []
+    for item in payload:
+        if "start_at" in item and "end_at" in item:
+            expanded.append(item)
+            continue
+        days = item.get("days") or [2]
+        if not isinstance(days, list):
+            days = [days]
+        s_str = str(item.get("start") or "08:00")
+        e_str = str(item.get("end") or "12:00")
+        sh, sm = (int(x) for x in s_str.split(":")[:2])
+        eh, em = (int(x) for x in e_str.split(":")[:2])
+        for d in days:
+            d_num = int(d)
+            d_offset = 6 if d_num in (1, 8) else max(0, d_num - 2)
+            day_dt = base_day + timedelta(days=d_offset)
+            s_dt = day_dt.replace(hour=sh % 24, minute=sm)
+            e_dt = day_dt.replace(hour=eh % 24, minute=em)
+            if e_dt <= s_dt:
+                e_dt += timedelta(days=1)
+            expanded.append(
+                {
+                    "title": item.get("title") or "Sự kiện",
+                    "event_type": item.get("type") or item.get("event_type") or "study",
+                    "start_at": s_dt.isoformat(),
+                    "end_at": e_dt.isoformat(),
+                    "difficulty": item.get("diff") if "diff" in item else item.get("difficulty"),
+                    "location_id": item.get("loc") if "loc" in item else item.get("location_id"),
+                    "is_fixed": item.get("fixed") if "fixed" in item else item.get("is_fixed", False),
+                    "source": "qwen3_4b",
+                }
+            )
+    return expanded
+
+
 def parse_schedule_text(
     text: str,
     backend: TextLLMBackend | None = None,
@@ -251,6 +292,7 @@ def parse_schedule_text(
     payload = json.loads(raw_json)
     if isinstance(payload, dict):
         payload = [payload]
+    payload = _expand_compact_items(payload)
     events: list[ScheduleEvent] = []
     seen_ids: dict[str, int] = {}
     for item in payload:
@@ -262,8 +304,7 @@ def parse_schedule_text(
         raw_id = str(cleaned.get("event_id") or "EVT").strip()
         count = seen_ids.get(raw_id, 0) + 1
         seen_ids[raw_id] = count
-        if count > 1:
-            cleaned["event_id"] = f"{raw_id}_{count}"
+        cleaned["event_id"] = raw_id if count == 1 else f"{raw_id}_{count}"
         try:
             events.append(ScheduleEvent.model_validate(cleaned))
         except ValidationError as exc:

@@ -132,3 +132,22 @@ def test_parse_7_day_conversational_schedule_fallback() -> None:
     events = parse_schedule_text(text)
     assert len(events) == 12
     assert {e.start_at.date().day for e in events} == {7, 8, 9, 10, 11, 12, 13}
+
+
+def test_parse_compact_ai_days_format() -> None:
+    """Compact Qwen3-4B JSON format using days:[2..8] expands into full ScheduleEvents."""
+
+    class _CompactAiBackend:
+        def generate_json(self, prompt: str) -> str:
+            return json.dumps(
+                [
+                    {"title": "Học AI", "type": "study", "days": [2], "start": "07:30", "end": "11:30", "diff": 5, "loc": "Campus", "fixed": True},
+                    {"title": "Học", "type": "study", "days": [3, 4, 5, 6], "start": "08:00", "end": "12:00", "loc": "Campus", "fixed": True},
+                    {"title": "Ca đêm", "type": "work", "days": [7], "start": "22:00", "end": "02:00", "loc": "Store_Q1", "fixed": False},
+                ]
+            )
+
+    events = parse_schedule_text("dummy", backend=_CompactAiBackend())
+    assert len(events) == 6
+    assert events[0].difficulty == 5
+    assert events[-1].end_at.day == 13

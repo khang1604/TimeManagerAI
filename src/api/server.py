@@ -171,21 +171,18 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
         backend = _get_qwen() if req.use_gpu else None
     else:
         prompt = (
-            "Trích xuất thành JSON array (mỗi object gồm: title, event_type ['study'|'work'], "
-            "start_at, end_at ISO-8601 +07:00 với Thứ 2=2026-12-07..CN=2026-12-13, "
-            "difficulty 1-5 hoặc null, location_id hoặc null, is_fixed). "
-            f"Nếu lặp nhiều ngày (vd thứ 3 đến thứ 6), tách thành từng ngày: {raw}"
+            "Trích xuất toàn bộ lịch thành JSON array ngắn gọn. Mỗi phần tử chỉ gồm các khóa: "
+            "title, type ('study'|'work'), days (mảng số thứ trong tuần: 2..7, CN=8), "
+            "start ('HH:MM' 24h), end ('HH:MM' 24h), diff (1-5 hoặc null), loc (tên địa điểm hoặc null), fixed (true|false). "
+            f"Văn bản: {raw}"
         )
-        try:
-            # Fast-path deterministic extraction for clear time expressions; fall back to Qwen3-4B NLU for unstructured text
-            parsed = parse_schedule_text(raw, backend=None, default_student_id=req.student_id)
-        except Exception:
-            parsed = []
-        if not parsed and backend is not None:
+        if backend is not None:
             try:
                 parsed = parse_schedule_text(prompt, backend=backend, default_student_id=req.student_id)
             except Exception:
                 parsed = []
+        if not parsed:
+            parsed = parse_schedule_text(raw, backend=None, default_student_id=req.student_id)
 
     saved_objs: list[ScheduleEvent] = []
     for raw_saved in req.saved_events:
