@@ -39,13 +39,9 @@
       <form id="chatForm" class="p-3 border-t border-slate-800 bg-slate-900 space-y-2">
         <div class="flex flex-wrap items-center gap-2 text-xs text-slate-400">
           <label class="cursor-pointer inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700 text-slate-200">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
-            <span>Ảnh bảng ca</span>
-            <input id="imageInput" type="file" accept="image/*" class="hidden" />
-          </label>
-          <label class="cursor-pointer inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700 text-slate-200">
-            <span>Tải CSV</span>
-            <input id="csvInput" type="file" accept=".csv" class="hidden" />
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/></svg>
+            <span>Đính kèm tệp</span>
+            <input id="fileInput" type="file" accept=".png,.jpg,.jpeg,.csv,.txt" class="hidden" />
           </label>
         </div>
         <div class="flex gap-2 items-end">
@@ -517,26 +513,16 @@
       }
     });
 
-    document.getElementById('csvInput').onchange = async (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const csvText = await file.text();
-      e.target.value = '';
-      handleSend(csvText);
-    };
-
-    document.getElementById('chatForm').onsubmit = (e) => {
-      e.preventDefault();
-      const txt = document.getElementById('textInput').value.trim();
-      if (!txt) return;
-      document.getElementById('textInput').value = '';
-      handleSend(txt);
-    };
-
-    document.getElementById('imageInput').onchange = async (e) => {
+    document.getElementById('fileInput').onchange = async (e) => {
       const file = e.target.files[0];
       if (!file) return;
       e.target.value = '';
+      const name = file.name.toLowerCase();
+      if (name.endsWith('.csv') || name.endsWith('.txt')) {
+        const textContent = await file.text();
+        handleSend(textContent);
+        return;
+      }
       const targetPerson = (window.prompt('Nhập tên nhân viên cần lọc trong bảng:', 'An') || 'An').trim();
       addMsg('user', `[Tải ảnh bảng phân ca: ${file.name} — Nhân viên: ${targetPerson}]`);
       const loadingEl = addMsg('assistant', 'Đang đọc ảnh bảng phân ca và phân tích...', 'loadingImg');
