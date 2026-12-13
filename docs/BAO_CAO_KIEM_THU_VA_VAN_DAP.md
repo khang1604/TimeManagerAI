@@ -1,6 +1,6 @@
 # BÁO CÁO KIỂM THỬ TOÀN DIỆN & CHUẨN BỊ VẤN ĐÁP — TimeManager AI (Nhóm 2)
 
-> **Ngày lập:** 12/12/2026 | **Môi trường:** Local CPU (`pytest 26/26 passed`) + Google Colab Tesla T4 (`Qwen/Qwen3-4B-Instruct-2507`) + Vercel (`https://tmai-alpha.vercel.app/`).
+> **Ngày cập nhật:** 13/12/2026 | **Môi trường:** Local CPU (`pytest 30/30 passed`) + Google Colab Tesla T4 (`Qwen/Qwen3-4B-Instruct-2507` qua Ngrok) + Vercel (`https://tmai-alpha.vercel.app/`) + Neon Postgres.
 
 ---
 
@@ -8,10 +8,10 @@
 
 | Thành phần | Trạng thái | Ghi chú kiểm chứng |
 |---|---|---|
-| **Unit & Integration Tests (`pytest`)** | **26/26 PASS** | Chạy offline CPU (`5.83s`), bao gồm `schemas`, `text_parser`, `vision_parser` Adapter, `data_pipeline`, `graph`, `TC01`–`TC08`, `CP-SAT`, `NB/K-Means/XGBoost+SHAP`, End-to-End `11:30`. |
-| **Colab T4 (`Qwen3-4B-Instruct-2507`)** | **ĐÃ CHẠY THẬT** | Chiếm `5.857 MiB / 15.360 MiB` VRAM ở 4-bit FP16, trích xuất JSON hợp lệ, đã thêm sanitizer sửa lỗi token `+07:XX` và khử trùng `event_id`. |
-| **Web Chat Demo (`https://tmai-alpha.vercel.app/`)** | **LIVE** | Giao diện production sạch sẽ, kết nối FastAPI Colab qua `cloudflared`, có chế độ cơ bản dự phòng, bảng lịch Trước/Sau, cảnh báo Rule Engine, biểu đồ SHAP, nút Lưu lịch. |
-| **Browser Automated Test** | **CHƯA CHẠY ĐƯỢC** | Chrome trên máy chưa bật `chrome://inspect/#remote-debugging` (`DevToolsActivePort` không tồn tại). Đã kiểm tra trực quan qua ảnh chụp màn hình người dùng gửi và audit code `public/index.html` + `src/api/server.py`. |
+| **Unit & Integration Tests (`pytest`)** | **30/30 PASS** | Chạy offline CPU (`5.56s`), bao gồm `schemas`, `text_parser`, `vision_parser` Adapter, `data_pipeline`, `multimodal_gen`, `graph`, `TC01`–`TC08`, `CP-SAT`, `NB/K-Means/XGBoost+SHAP`, End-to-End `11:30`. |
+| **Colab T4 (`Qwen3-4B-Instruct-2507`)** | **ĐÃ CHẠY THẬT** | Chiếm `5.857 MiB / 15.360 MiB` VRAM ở 4-bit FP16, trích xuất JSON nhiều ngày, hỏi đáp ngữ cảnh nhiều lượt, có sanitizer sửa lỗi token `+07:XX` và khử trùng `event_id`. |
+| **Web Chat Demo (`https://tmai-alpha.vercel.app/`)** | **LIVE & VERIFIED** | Giao diện production sạch sẽ (không còn script fallback giả lập), kết nối trực tiếp FastAPI Colab qua Ngrok (`debatable-jawline-undivided.ngrok-free.dev`) và Neon Postgres (`/api/schedule`). |
+| **Browser End-to-End Test (13/12/2026)** | **PASS 100%** | Kiểm thử tự động trên `https://tmai-alpha.vercel.app/`: HTTP 200, 0 lỗi console, phân tích kịch bản `11:30` tạo bảng 4 cột Trước/Đề xuất, biểu đồ SHAP 3 yếu tố, hỏi đáp nối tiếp, và lưu/tải lại từ Neon Postgres thành công. |
 
 ---
 
@@ -73,11 +73,13 @@
 
 ---
 
-## 3. Các lỗi đã phát hiện trong Audit & Đã vá ngay
+## 3. Kịch bản Demo Trực tiếp Ngày mai (5 Bước)
 
-1. **`app.py` (Streamlit):** Sửa lỗi nút `Xác nhận lưu lịch vào SQLite` bị kẹt vòng lặp `st.rerun()` sau khi upload ảnh/CSV; thêm dọn file tạm `tmp_path.unlink()`.
-2. **`public/index.html`:** Sửa nhánh `Offline Demo` cho ca qua đêm `TC08`, thêm `escapeHtml()` chống XSS, thêm `try/catch` cho upload ảnh & nút lưu lịch, và reset input file sau khi chọn.
-3. **`src/api/server.py`:** Thêm kiểm tra định dạng ảnh (`.png/.jpg`) và giới hạn dung lượng `<= 5 MB`, hỗ trợ UTF-8 BOM cho CSV, và dứt điểm lỗi truyền `nlg_backend` khi fallback.
+1. **Khởi động backend GPU (trước giờ demo 3 phút):** Mở `notebooks/colab_t4_serve.ipynb` trên Google Colab (GPU T4) và chạy 1 lần để nạp `Qwen/Qwen3-4B-Instruct-2507` và mở tunnel Ngrok.
+2. **Mở web demo:** Truy cập `https://tmai-alpha.vercel.app/` (kiểm tra bảng *Lịch đã lưu* đồng bộ từ Neon Postgres).
+3. **Demo kịch bản bắt buộc `11:30`:** Nhập tự nhiên *"Thứ 2 mình học AI từ 7 rưỡi đến 11 rưỡi ở Campus, rồi chạy qua Store_Q1 làm 11 rưỡi tới 3 rưỡi chiều"* $\rightarrow$ chỉ ra hệ thống tách sự kiện, phát hiện thiếu di chuyển/nghỉ (`R03`, `R02`/`R04`), đề xuất ca thay thế `13:00–17:00` qua CP-SAT và hiển thị biểu đồ SHAP.
+4. **Demo hỏi đáp ngữ cảnh & đa phương thức:** Hỏi tiếp *"Vậy mình nên dời ca làm sang giờ nào cho hợp lý?"* hoặc tải tệp ảnh bảng ca / CSV qua nút **Đính kèm tệp**.
+5. **Demo lưu trữ bền vững:** Bấm **Lưu lịch**, tải lại trang để chứng minh dữ liệu được lưu trong Neon Postgres và tự động đối chiếu khi nhập lịch mới.
 
 ---
 

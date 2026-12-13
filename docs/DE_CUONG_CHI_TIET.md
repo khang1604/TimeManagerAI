@@ -2,7 +2,7 @@
 
 > **Nguồn:** Bản đề cương 17 trang (Tháng 12/2026) — Đồ án môn Trí tuệ Nhân tạo.
 > **Tên đề tài:** Xây dựng ứng dụng trợ lý cá nhân thông minh tự động xếp lịch học – ca làm việc và dự báo nguy cơ quá tải bằng thuật toán đồ thị, suy diễn tri thức, lập trình ràng buộc CP-SAT và học máy XGBoost.
-> **Ghi chú môi trường thực tế (cập nhật theo `docs/PROJECT_INIT_NOTES.md`):** Chạy thực nghiệm & demo trên Google Colab (GPU T4) với `Qwen/Qwen3-4B-Instruct-2507` (text-only, non-thinking) cho NLU/NLG tiếng Việt; tách riêng nhánh `vision_parser` qua kiến trúc Adapter (OCR bảng + Qwen3-4B mặc định, hỗ trợ VLM `Qwen2.5-VL-3B` cho RQ6).
+> **Ghi chú môi trường thực tế (cập nhật 13/12/2026):** Chạy thực nghiệm & demo trên Google Colab (GPU T4, Ngrok domain cố định) với `Qwen/Qwen3-4B-Instruct-2507` (text-only, non-thinking) cho NLU/NLG tiếng Việt; tách riêng nhánh `vision_parser` qua kiến trúc Adapter (OCR bảng + Qwen3-4B mặc định, hỗ trợ VLM `Qwen2.5-VL-3B` cho RQ6); frontend Vercel kết nối Neon Postgres lưu lịch bền vững.
 
 ---
 
