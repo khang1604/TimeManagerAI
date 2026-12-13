@@ -26,6 +26,28 @@ from src.perception.schemas import (
 
 MODELS_DIR = Path("models")
 RISK_LABELS = {0: "Thấp", 1: "Trung bình", 2: "Cao"}
+FEATURE_LABELS_VI: dict[str, str] = {
+    "study_hours_week": "Tổng giờ học trong tuần",
+    "work_hours_week": "Tổng giờ làm thêm",
+    "total_active_hours": "Tổng giờ học và làm",
+    "heavy_study_ratio": "Tỷ trọng môn học nặng",
+    "heavy_course_count": "Số buổi học nặng",
+    "short_gap_count": "Số lần nghỉ ngắn",
+    "min_gap_minutes": "Khoảng nghỉ ngắn nhất",
+    "rest_deficit_minutes": "Thời gian nghỉ bị thiếu",
+    "travel_minutes_week": "Thời gian di chuyển",
+    "late_shift_count": "Số ca làm muộn",
+    "long_day_count": "Số ngày hoạt động dài",
+    "max_daily_hours": "Ngày bận nhất",
+    "consecutive_active_days": "Số ngày làm/học liên tiếp",
+    "rest_days": "Số ngày nghỉ",
+    "deadline_count": "Số hạn nộp tuần",
+    "deadlines_next_48h": "Hạn nộp trong 48 giờ tới",
+    "rolling_3d_hours": "Khối lượng 3 ngày gần nhất",
+    "rolling_7d_hours": "Khối lượng 7 ngày gần nhất",
+    "prev_week_hours": "Khối lượng tuần trước",
+    "weekly_load_change": "Mức tăng tải so với tuần trước",
+}
 
 
 @dataclass
@@ -159,43 +181,47 @@ class TimeManagerController:
         overload_before: OverloadPrediction | None,
         overload_after: OverloadPrediction | None,
     ) -> str:
-        lines = [f"Đã nhận diện hồ sơ {student_id}."]
+        lines: list[str] = []
         if "MissingLocationClarification" in predicates:
-            lines.append("Thiếu thông tin địa điểm cho một số sự kiện; vui lòng bổ sung để tính di chuyển.")
+            lines.append("Một số hoạt động chưa có địa điểm nên mình chưa tính được thời gian di chuyển.")
         if violations:
-            lines.append("Phát hiện lưu ý về lịch trình:")
-            for v in violations[:4]:
-                lines.append(f"- {v.message}")
+            shown = [v for v in violations if v.conclusion != "RequireRescheduling"]
+            if shown:
+                lines.append("Mình phát hiện vài điểm cần lưu ý trong lịch của bạn:")
+                for v in shown[:4]:
+                    lines.append(f"- {v.message}")
         else:
-            lines.append("Không phát hiện xung đột cứng hay thiếu đệm nghỉ.")
+            lines.append("Lịch của bạn hiện khá ổn, không bị trùng giờ hay thiếu thời gian nghỉ.")
 
         if solver_result is not None:
-            if solver_result.status in ("OPTIMAL", "FEASIBLE"):
-                lines.append(
-                    f"Đề xuất CP-SAT ({solver_result.status}): chọn ca {solver_result.selected_shift_ids}, "
-                    f"xung đột cứng={solver_result.hard_conflicts}."
+            if solver_result.status in ("OPTIMAL", "FEASIBLE") and solver_result.selected_shift_ids:
+                shift_text = ", ".join(
+                    "13:00–17:00" if "1300" in sid else ("11:30–15:30" if "1130" in sid else sid)
+                    for sid in solver_result.selected_shift_ids
                 )
+                lines.append(f"Gợi ý: bạn nên chọn ca làm {shift_text} để đủ thời gian di chuyển và nghỉ ngơi.")
             else:
-                lines.append("Chưa tìm được ca thay thế khả dụng (không tự ý đổi ca nếu chưa có ca trống).")
+                lines.append("Hiện chưa có ca thay thế phù hợp mà không bị trùng với lịch khác của bạn.")
 
         if overload_before is not None:
             b_lbl = RISK_LABELS[overload_before.risk_level]
-            top_f = ", ".join(
-                f"{f.feature}={f.value} (SHAP {f.shap_value:+.2f})"
-                for f in overload_before.top_shap_factors
-            )
-            lines.append(f"Dự báo quá tải trước tối ưu: Mức {b_lbl} | SHAP: {top_f}.")
-        if overload_after is not None and overload_before is not None:
+            top_names = [
+                FEATURE_LABELS_VI.get(f.feature, f.feature)
+                for f in overload_before.top_shap_factors[:2]
+            ]
+            reason = f" (ảnh hưởng chính: {', '.join(top_names)})" if top_names else ""
+            lines.append(f"Mức độ áp lực lịch trình hiện tại: {b_lbl}{reason}.")
+        if overload_after is not None and overload_before is not None and overload_after.risk_level != overload_before.risk_level:
             a_lbl = RISK_LABELS[overload_after.risk_level]
-            lines.append(f"Dự báo quá tải sau đề xuất: Mức {a_lbl}.")
+            lines.append(f"Sau khi điều chỉnh theo gợi ý, mức độ áp lực giảm còn: {a_lbl}.")
 
-        lines.append("Bạn có muốn xác nhận phương án này trước khi lưu lịch không?")
+        lines.append("Bạn có muốn lưu lịch này không?")
         base_text = "\n".join(lines)
         if self.nlg_backend is not None and hasattr(self.nlg_backend, "generate_text"):
             try:
                 polished = self.nlg_backend.generate_text(
                     "Bạn là trợ lý TimeManager AI. Hãy diễn đạt lại bản tóm tắt sau thành câu tiếng Việt "
-                    "tự nhiên, súc tích, giữ nguyên mọi con số, mã luật và câu hỏi xác nhận ở cuối.",
+                    "tự nhiên, thân thiện như đang trò chuyện với sinh viên, giữ nguyên các mốc giờ và câu hỏi lưu lịch ở cuối.",
                     base_text,
                 )
                 if polished:

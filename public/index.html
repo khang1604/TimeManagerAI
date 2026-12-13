@@ -205,6 +205,38 @@
         '</tbody></table>';
     }
 
+    const CONCLUSION_VI = {
+      HardConflict: 'Trùng lịch',
+      ShortGapWarning: 'Thiếu thời gian nghỉ',
+      TravelConflict: 'Thiếu thời gian di chuyển',
+      HighFatigueWarning: 'Nguy cơ mệt mỏi cao',
+      AccumulatedLoadWarning: 'Quá tải tích lũy',
+      RequireRescheduling: 'Cần sắp xếp lại lịch',
+      MissingLocationClarification: 'Thiếu địa điểm',
+    };
+    const FEATURE_VI = {
+      study_hours_week: 'Tổng giờ học',
+      work_hours_week: 'Tổng giờ làm',
+      total_active_hours: 'Tổng giờ học & làm',
+      heavy_study_ratio: 'Tỷ trọng môn nặng',
+      heavy_course_count: 'Số buổi học nặng',
+      short_gap_count: 'Số lần nghỉ ngắn',
+      min_gap_minutes: 'Khoảng nghỉ ngắn nhất',
+      rest_deficit_minutes: 'Thời gian nghỉ bị thiếu',
+      travel_minutes_week: 'Thời gian di chuyển',
+      late_shift_count: 'Ca làm muộn',
+      long_day_count: 'Ngày hoạt động dài',
+      max_daily_hours: 'Ngày bận nhất',
+      consecutive_active_days: 'Ngày hoạt động liên tiếp',
+      rest_days: 'Số ngày nghỉ',
+      deadline_count: 'Số hạn nộp tuần',
+      deadlines_next_48h: 'Hạn nộp 48h tới',
+      rolling_3d_hours: 'Khối lượng 3 ngày',
+      rolling_7d_hours: 'Khối lượng 7 ngày',
+      prev_week_hours: 'Khối lượng tuần trước',
+      weekly_load_change: 'Thay đổi tải tuần',
+    };
+
     function renderResult(data) {
       chatHistory.push({ role: 'assistant', content: data.explanation_vi });
       addMsg('assistant', data.explanation_vi);
@@ -216,8 +248,9 @@
       document.getElementById('confirmMsg').textContent = 'Kiểm tra lại lịch đề xuất trước khi lưu.';
 
       const vEl = document.getElementById('violationsList');
-      vEl.innerHTML = (data.violations && data.violations.length)
-        ? data.violations.map(v => `<li class="p-2 rounded-lg bg-amber-500/10 border border-amber-500/30"><span class="font-semibold text-amber-300">${escapeHtml(v.conclusion)}:</span> ${escapeHtml(v.message)}</li>`).join('')
+      const filteredV = (data.violations || []).filter(v => v.conclusion !== 'RequireRescheduling');
+      vEl.innerHTML = filteredV.length
+        ? filteredV.map(v => `<li class="p-2 rounded-lg bg-amber-500/10 border border-amber-500/30"><span class="font-semibold text-amber-300">${escapeHtml(CONCLUSION_VI[v.conclusion] || v.conclusion)}:</span> ${escapeHtml(v.message)}</li>`).join('')
         : '<li class="text-emerald-400">Không phát hiện vi phạm.</li>';
 
       const factors = data.overload_before?.top_shap_factors || [];
@@ -226,8 +259,8 @@
       shapChartInstance = new Chart(ctx, {
         type: 'bar',
         data: {
-          labels: factors.map(f => f.feature),
-          datasets: [{ label: '|SHAP|', data: factors.map(f => Math.abs(f.shap_value)), backgroundColor: '#38bdf8' }]
+          labels: factors.map(f => FEATURE_VI[f.feature] || f.feature),
+          datasets: [{ label: 'Mức ảnh hưởng', data: factors.map(f => Math.abs(f.shap_value)), backgroundColor: '#38bdf8' }]
         },
         options: { indexAxis: 'y', plugins: { legend: { display: false } }, scales: { x: { ticks: { color: '#94a3b8' } }, y: { ticks: { color: '#e2e8f0' } } } }
       });
