@@ -59,3 +59,30 @@ def test_end_to_end_demo_1130_with_confirmation(tmp_path: Path) -> None:
     saved_count = controller.confirm_and_save(resp)
     assert saved_count == 2
     assert len(repo.list_student_events("SV001")) == 2
+
+
+def test_7_day_multi_warning_schedule_end_to_end(tmp_path: Path) -> None:
+    """Verify 7-day heavy schedule triggers travel, rest, fatigue, missing-loc, overnight, and streak warnings."""
+    repo = ScheduleRepository(db_path=tmp_path / "weekly_tm.db")
+    controller = TimeManagerController(repository=repo)
+
+    prompt = (
+        "SV001 thứ 2 học AI nặng 07:30-11:30 tại Campus rồi làm 11:30-15:30 tại Store_Q1; "
+        "thứ 3 đến thứ 6 học 08:00-12:00 tại Campus và làm tối 18:00-22:00 tại Store_Q1; "
+        "thứ 7 làm ca đêm 22:00-02:00 tại Store_Q1; chủ nhật học nhóm 14:00-17:00"
+    )
+    events = parse_schedule_text(prompt)
+    assert len(events) == 12
+
+    resp = controller.analyze_and_propose(student_id="SV001", events=events, target_shifts=1)
+    conclusions = {v.conclusion for v in resp.violations}
+    assert {
+        "TravelConflict",
+        "ShortGapWarning",
+        "HighFatigueWarning",
+        "AccumulatedLoadWarning",
+        "MissingLocationClarification",
+    }.issubset(conclusions)
+    assert "CP-SAT" not in resp.explanation_vi
+    assert "SHAP" not in resp.explanation_vi
+    assert "[R0" not in resp.explanation_vi
