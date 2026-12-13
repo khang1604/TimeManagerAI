@@ -513,6 +513,14 @@
       }
     });
 
+    document.getElementById('chatForm').onsubmit = (e) => {
+      e.preventDefault();
+      const txt = document.getElementById('textInput').value.trim();
+      if (!txt) return;
+      document.getElementById('textInput').value = '';
+      handleSend(txt);
+    };
+
     document.getElementById('fileInput').onchange = async (e) => {
       const file = e.target.files[0];
       if (!file) return;
