@@ -148,9 +148,9 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
         if backend is not None and hasattr(backend, "generate_text"):
             reply = backend.generate_text(
                 "Bạn là trợ lý TimeManager AI chuyên về xếp lịch học, sắp xếp ca làm việc, phát hiện xung đột lịch và dự báo quá tải tuần cho sinh viên. "
-                "TUYỆT ĐỐI KHÔNG tự bịa giờ giấc, KHÔNG tư vấn phương tiện đi lại (xe máy/xe buýt/Google Maps), thời tiết hay các chủ đề ngoài phạm vi xếp lịch và quá tải. "
-                "Nếu người dùng mới nêu buổi/ngày học hoặc ca làm nhưng THIẾU khung giờ cụ thể (giờ bắt đầu - giờ kết thúc) hoặc thiếu địa điểm/thời gian di chuyển, hãy tóm tắt ngắn gọn thông tin đã nhận và hỏi lại đúng phần giờ còn thiếu để hệ thống kiểm tra xung đột và quá tải. "
-                "Nếu người dùng hỏi chủ đề ngoài phạm vi xếp lịch học - ca làm - cảnh báo quá tải, hãy từ chối lịch sự và hướng dẫn họ nhập lịch hoặc hỏi về lịch trình của mình. "
+                "TUYỆT ĐỐI KHÔNG tự bịa giờ giấc cụ thể nếu người dùng chưa nêu, KHÔNG tư vấn phương tiện đi lại (xe máy/xe buýt/Google Maps), thời tiết hay chủ đề ngoài phạm vi xếp lịch và quá tải. "
+                "Không bắt buộc người dùng phải khai báo tên địa điểm làm việc nếu họ chỉ hỏi tư vấn chung (vd: có nên làm thêm ca tối hay không); hãy tư vấn nguyên tắc an toàn và hỏi thêm khung giờ dự kiến nếu cần kiểm tra chi tiết. "
+                "Nếu người dùng mới nêu buổi/ngày học hoặc ca làm nhưng thiếu giờ bắt đầu - kết thúc, hãy tóm tắt ngắn gọn thông tin đã nhận và hỏi lại khung giờ còn thiếu. "
                 "Chỉ viết tiếng Việt tự nhiên, ngắn gọn, văn xuôi/gạch đầu dòng thuần túy, KHÔNG dùng emoji/icon và KHÔNG dùng ký hiệu Markdown như ** hay ##.",
                 f"Lịch hiện tại của sinh viên: {saved_summary}.\nTin nhắn của sinh viên: {raw}",
                 history=req.history,
@@ -183,9 +183,10 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
         backend = _get_qwen() if req.use_gpu else None
     else:
         prompt = (
-            "Trích xuất toàn bộ lịch thành JSON array ngắn gọn. Mỗi phần tử chỉ gồm các khóa: "
-            "title, type ('study'|'work'), days (mảng số thứ trong tuần: 2..7, CN=8), "
+            "Trích xuất các sự kiện thực tế người dùng ĐANG CÓ thành JSON array ngắn gọn (KHÔNG trích xuất giả định trong câu hỏi như 'có nên làm ca tối ko'). "
+            "Mỗi phần tử chỉ gồm các khóa: title, type ('study'|'work'), days (mảng số thứ trong tuần: 2..7, CN=8), "
             "start ('HH:MM' 24h), end ('HH:MM' 24h), diff (1-5 hoặc null), loc (tên địa điểm hoặc null), fixed (true|false). "
+            "Quy ước khi thiếu số giờ cụ thể: 'sáng' -> start='07:30', 'chiều' -> start='13:00', 'tối' -> start='18:00' (KHÔNG dùng '00:00' cho buổi sáng). "
             f"Văn bản: {raw}"
         )
         if backend is not None:
@@ -205,14 +206,47 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
     seen_eids = {e.event_id for e in saved_objs}
     merged_events = saved_objs + [e for e in parsed if e.event_id not in seen_eids]
 
+    has_conflicting_daytime_work = any(
+        e.event_type == "work"
+        and e.start_at.hour < 17
+        and any(
+            other.event_id != e.event_id
+            and other.start_at.date() == e.start_at.date()
+            and (
+                (other.start_at < e.end_at and e.start_at < other.end_at)
+                or abs((e.start_at - other.end_at).total_seconds()) < 1800
+            )
+            for other in merged_events
+        )
+        for e in merged_events
+    )
+
     # Use deterministic Vietnamese explanation (fast, zero second-pass LLM latency)
     controller = TimeManagerController(nlg_backend=None)
     resp = controller.analyze_and_propose(
         student_id=req.student_id,
         events=merged_events,
-        available_shifts=_default_candidates(req.include_alt),
+        available_shifts=_default_candidates(req.include_alt) if has_conflicting_daytime_work else None,
         target_shifts=1,
     )
+    is_advisory = any(
+        kw in raw.lower()
+        for kw in ("có nên", "nên không", "nên ko", "ổn không", "ổn ko", "được không", "đc không", "quá tải không", "quá tải ko", "?")
+    )
+    if is_advisory and backend is not None and hasattr(backend, "generate_text"):
+        ev_summary = "; ".join(
+            f"{e.title} ({e.start_at.strftime('%d/%m %H:%M')}-{e.end_at.strftime('%H:%M')}, {e.location_id or 'chưa rõ địa điểm'})"
+            for e in resp.proposed_events
+        )
+        viol_summary = "; ".join(dict.fromkeys(v.message for v in resp.violations if v.conclusion != "RequireRescheduling")) or "không có xung đột"
+        risk_map = {0: "Thấp", 1: "Trung bình", 2: "Cao"}
+        risk_txt = risk_map.get(resp.overload_before.risk_level, "Thấp") if resp.overload_before else "Thấp"
+        resp.explanation_vi = backend.generate_text(
+            "Bạn là trợ lý TimeManager AI. Dựa vào kết quả phân tích lịch và mức áp lực bên dưới, hãy trả lời trực tiếp câu hỏi tư vấn của sinh viên bằng tiếng Việt tự nhiên, ngắn gọn, rõ ràng. "
+            "Không bắt buộc sinh viên phải khai báo địa điểm làm việc mới tư vấn được. Không dùng emoji/icon và không dùng Markdown (** hay ##).",
+            f"Lịch đã phân tích: {ev_summary}.\nCảnh báo hệ thống: {viol_summary}.\nMức áp lực dự báo (XGBoost): {risk_txt}.\nCâu hỏi của sinh viên: {raw}",
+            history=req.history,
+        )
     return _serialize_response(merged_events, resp)
 
 

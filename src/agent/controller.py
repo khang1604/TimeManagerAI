@@ -185,7 +185,12 @@ class TimeManagerController:
         if "MissingLocationClarification" in predicates:
             lines.append("Một số hoạt động chưa có địa điểm nên mình chưa tính được thời gian di chuyển.")
         if violations:
-            shown = [v for v in violations if v.conclusion != "RequireRescheduling"]
+            shown: list[RuleViolation] = []
+            seen_msgs: set[str] = set()
+            for v in violations:
+                if v.conclusion != "RequireRescheduling" and v.message not in seen_msgs:
+                    seen_msgs.add(v.message)
+                    shown.append(v)
             if shown:
                 lines.append("Mình phát hiện vài điểm cần lưu ý trong lịch của bạn:")
                 for v in shown[:4]:

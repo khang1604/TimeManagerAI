@@ -257,6 +257,9 @@ def _expand_compact_items(
         e_str = str(item.get("end") or "12:00")
         sh, sm = (int(x) for x in s_str.split(":")[:2])
         eh, em = (int(x) for x in e_str.split(":")[:2])
+        # Guard against LLM outputting 00:00 for vague "từ sáng" when ending in daytime/afternoon
+        if sh == 0 and sm == 0 and 8 <= eh <= 20:
+            sh, sm = 7, 30
         for d in days:
             d_num = int(d)
             d_offset = 6 if d_num in (1, 8) else max(0, d_num - 2)
