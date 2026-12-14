@@ -3,7 +3,7 @@
 **Đề tài:** Xây dựng ứng dụng trợ lý cá nhân thông minh tự động xếp lịch học – ca làm việc và dự báo nguy cơ quá tải bằng kiến trúc Hybrid AI (**TimeManager AI**)
 
 **Nhóm thực hiện:** Nhóm 2  
-**Hệ thống triển khai:** `https://tmai-alpha.vercel.app/` (Frontend Vercel + Neon Postgres + Backend Google Colab GPU T4)
+**Hệ thống triển khai:** `https://timemanagerai.vercel.app/` (Frontend Vercel + Neon Postgres + Backend Google Colab GPU T4)
 
 ---
 
@@ -194,7 +194,7 @@ Từ ma trận nhầm lẫn có thể rút ra hai nhận xét quan trọng:
 ### 5.4. Kết quả Đồ thị, Suy diễn tri thức và Kiểm thử hệ thống thực tế
 - **Đồ thị xung đột (RQ1):** Trên đồ thị kiểm thử gồm `18` đỉnh và `126` cạnh, cả hai chiến lược tô màu **Greedy tự nhiên** (`0.072 ms`) và **Greedy bậc giảm dần / Welsh-Powell** (`0.069 ms`) đều cho kết quả tô màu hợp lệ với `12` màu.
 - **Suy diễn tri thức (RQ2):** Hệ thống vượt qua **8/8 kịch bản kiểm thử bắt buộc (`TC01`–`TC08`)**, xử lý chính xác kịch bản mẫu `11:30`, phát hiện thiếu thời gian di chuyển (`R03`), thiếu đệm nghỉ sau môn nặng (`R02`, `R04`), quá tải nhiều ngày liên tục (`R05`), ca qua nửa đêm (`TC08`) và yêu cầu bổ sung khi thiếu địa điểm (`R07`).
-- **Kiểm thử phần mềm & triển khai thực tế:** Toàn bộ `30/30` bài kiểm thử đơn vị và tích hợp (`pytest`) đạt **100% PASS** (`5.32s`). Hệ thống web triển khai thực tế tại `https://tmai-alpha.vercel.app/` kết nối thành công tới `Qwen3-4B` trên Colab T4 và cơ sở dữ liệu **Neon Postgres**, vượt qua kiểm thử đầu cuối trên trình duyệt (trích xuất lịch tiếng Việt tự nhiên, lập bảng 4 cột Trước/Đề xuất, vẽ biểu đồ SHAP 3 yếu tố, hỏi đáp ngữ cảnh nhiều lượt và lưu/tải lại lịch bền vững).
+- **Kiểm thử phần mềm & triển khai thực tế:** Toàn bộ `30/30` bài kiểm thử đơn vị và tích hợp (`pytest`) đạt **100% PASS** (`5.32s`). Hệ thống web triển khai thực tế tại `https://timemanagerai.vercel.app/` kết nối thành công tới `Qwen3-4B` trên Colab T4 và cơ sở dữ liệu **Neon Postgres**, vượt qua kiểm thử đầu cuối trên trình duyệt (trích xuất lịch tiếng Việt tự nhiên, lập bảng 4 cột Trước/Đề xuất, vẽ biểu đồ SHAP 3 yếu tố, hỏi đáp ngữ cảnh nhiều lượt và lưu/tải lại lịch bền vững).
 
 ---
 

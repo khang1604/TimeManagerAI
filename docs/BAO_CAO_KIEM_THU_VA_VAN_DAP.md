@@ -1,6 +1,6 @@
 # BÁO CÁO KIỂM THỬ TOÀN DIỆN & CHUẨN BỊ VẤN ĐÁP — TimeManager AI (Nhóm 2)
 
-> **Ngày cập nhật:** 13/12/2026 | **Môi trường:** Local CPU (`pytest 30/30 passed`) + Google Colab Tesla T4 (`Qwen/Qwen3-4B-Instruct-2507` qua Ngrok) + Vercel (`https://tmai-alpha.vercel.app/`) + Neon Postgres.
+> **Ngày cập nhật:** 13/12/2026 | **Môi trường:** Local CPU (`pytest 30/30 passed`) + Google Colab Tesla T4 (`Qwen/Qwen3-4B-Instruct-2507` qua Ngrok) + Vercel (`https://timemanagerai.vercel.app/`) + Neon Postgres.
 
 ---
 
@@ -10,8 +10,8 @@
 |---|---|---|
 | **Unit & Integration Tests (`pytest`)** | **30/30 PASS** | Chạy offline CPU (`5.56s`), bao gồm `schemas`, `text_parser`, `vision_parser` Adapter, `data_pipeline`, `multimodal_gen`, `graph`, `TC01`–`TC08`, `CP-SAT`, `NB/K-Means/XGBoost+SHAP`, End-to-End `11:30`. |
 | **Colab T4 (`Qwen3-4B-Instruct-2507`)** | **ĐÃ CHẠY THẬT** | Chiếm `5.857 MiB / 15.360 MiB` VRAM ở 4-bit FP16, trích xuất JSON nhiều ngày, hỏi đáp ngữ cảnh nhiều lượt, có sanitizer sửa lỗi token `+07:XX` và khử trùng `event_id`. |
-| **Web Chat Demo (`https://tmai-alpha.vercel.app/`)** | **LIVE & VERIFIED** | Giao diện production sạch sẽ (không còn script fallback giả lập), kết nối trực tiếp FastAPI Colab qua Ngrok (`debatable-jawline-undivided.ngrok-free.dev`) và Neon Postgres (`/api/schedule`). |
-| **Browser End-to-End Test (13/12/2026)** | **PASS 100%** | Kiểm thử tự động trên `https://tmai-alpha.vercel.app/`: HTTP 200, 0 lỗi console, phân tích kịch bản `11:30` tạo bảng 4 cột Trước/Đề xuất, biểu đồ SHAP 3 yếu tố, hỏi đáp nối tiếp, và lưu/tải lại từ Neon Postgres thành công. |
+| **Web Chat Demo (`https://timemanagerai.vercel.app/`)** | **LIVE & VERIFIED** | Giao diện production sạch sẽ (không còn script fallback giả lập), kết nối trực tiếp FastAPI Colab qua Ngrok (`debatable-jawline-undivided.ngrok-free.dev`) và Neon Postgres (`/api/schedule`). |
+| **Browser End-to-End Test (13/12/2026)** | **PASS 100%** | Kiểm thử tự động trên `https://timemanagerai.vercel.app/`: HTTP 200, 0 lỗi console, phân tích kịch bản `11:30` tạo bảng 4 cột Trước/Đề xuất, biểu đồ SHAP 3 yếu tố, hỏi đáp nối tiếp, và lưu/tải lại từ Neon Postgres thành công. |
 
 ---
 
@@ -76,7 +76,7 @@
 ## 3. Kịch bản Demo Trực tiếp Ngày mai (5 Bước)
 
 1. **Khởi động backend GPU (trước giờ demo 3 phút):** Mở `notebooks/colab_t4_serve.ipynb` trên Google Colab (GPU T4) và chạy 1 lần để nạp `Qwen/Qwen3-4B-Instruct-2507` và mở tunnel Ngrok.
-2. **Mở web demo:** Truy cập `https://tmai-alpha.vercel.app/` (kiểm tra bảng *Lịch đã lưu* đồng bộ từ Neon Postgres).
+2. **Mở web demo:** Truy cập `https://timemanagerai.vercel.app/` (kiểm tra bảng *Lịch đã lưu* đồng bộ từ Neon Postgres).
 3. **Demo kịch bản bắt buộc `11:30`:** Nhập tự nhiên *"Thứ 2 mình học AI từ 7 rưỡi đến 11 rưỡi ở Campus, rồi chạy qua Store_Q1 làm 11 rưỡi tới 3 rưỡi chiều"* $\rightarrow$ chỉ ra hệ thống tách sự kiện, phát hiện thiếu di chuyển/nghỉ (`R03`, `R02`/`R04`), đề xuất ca thay thế `13:00–17:00` qua CP-SAT và hiển thị biểu đồ SHAP.
 4. **Demo hỏi đáp ngữ cảnh & đa phương thức:** Hỏi tiếp *"Vậy mình nên dời ca làm sang giờ nào cho hợp lý?"* hoặc tải tệp ảnh bảng ca / CSV qua nút **Đính kèm tệp**.
 5. **Demo lưu trữ bền vững:** Bấm **Lưu lịch**, tải lại trang để chứng minh dữ liệu được lưu trong Neon Postgres và tự động đối chiếu khi nhập lịch mới.
