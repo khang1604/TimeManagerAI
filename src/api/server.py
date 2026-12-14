@@ -56,6 +56,69 @@ def _get_vision() -> OcrQwenAdapter:
     return _VISION_ADAPTER
 
 
+def _build_dynamic_candidates(
+    events: list[ScheduleEvent], include_alt: bool
+) -> tuple[list[ScheduleEvent], list[WorkShiftCandidate] | None]:
+    """Build same-day, same-location alternative shifts when a daytime work shift conflicts."""
+    from datetime import timedelta
+
+    conflicting_ids: set[str] = set()
+    for e in events:
+        if e.event_type != "work" or e.start_at.hour >= 17:
+            continue
+        for other in events:
+            if other.event_id == e.event_id or other.start_at.date() != e.start_at.date():
+                continue
+            overlaps = other.start_at < e.end_at and e.start_at < other.end_at
+            gap_sec = (e.start_at - other.end_at).total_seconds()
+            if overlaps or (0 <= gap_sec < 1800):
+                conflicting_ids.add(e.event_id)
+                break
+
+    if not conflicting_ids:
+        return events, None
+
+    target_work = next(e for e in events if e.event_id in conflicting_ids)
+    day_base = target_work.start_at.replace(hour=0, minute=0, second=0, microsecond=0)
+    loc = target_work.location_id or "Store_Q1"
+    cands = [
+        WorkShiftCandidate(
+            shift_id="WORK_ORIG",
+            title=f"Ca ban đầu {target_work.start_at.strftime('%H:%M')}-{target_work.end_at.strftime('%H:%M')}",
+            start_at=target_work.start_at,
+            end_at=target_work.end_at,
+            location_id=loc,
+            priority=1,
+        )
+    ]
+    if include_alt:
+        dur = max(timedelta(hours=2), target_work.end_at - target_work.start_at)
+        for idx, (hh, mm, sid) in enumerate(
+            [(13, 0, "WORK_1300"), (14, 0, "WORK_1400"), (18, 0, "WORK_1800")], start=2
+        ):
+            st = day_base.replace(hour=hh, minute=mm)
+            en = st + dur
+            if st != target_work.start_at:
+                cands.append(
+                    WorkShiftCandidate(
+                        shift_id=sid,
+                        title=f"Ca đề xuất {st.strftime('%H:%M')}-{en.strftime('%H:%M')}",
+                        start_at=st,
+                        end_at=en,
+                        location_id=loc,
+                        priority=idx,
+                    )
+                )
+
+    adjusted_events = [
+        e.model_copy(update={"is_fixed": False})
+        if e.event_id in conflicting_ids
+        else (e.model_copy(update={"is_fixed": True}) if e.event_type == "work" else e)
+        for e in events
+    ]
+    return adjusted_events, cands
+
+
 def _default_candidates(include_alt: bool) -> list[WorkShiftCandidate]:
     cands = [
         WorkShiftCandidate(
@@ -206,27 +269,14 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
     seen_eids = {e.event_id for e in saved_objs}
     merged_events = saved_objs + [e for e in parsed if e.event_id not in seen_eids]
 
-    has_conflicting_daytime_work = any(
-        e.event_type == "work"
-        and e.start_at.hour < 17
-        and any(
-            other.event_id != e.event_id
-            and other.start_at.date() == e.start_at.date()
-            and (
-                (other.start_at < e.end_at and e.start_at < other.end_at)
-                or abs((e.start_at - other.end_at).total_seconds()) < 1800
-            )
-            for other in merged_events
-        )
-        for e in merged_events
-    )
+    solver_events, dynamic_cands = _build_dynamic_candidates(merged_events, req.include_alt)
 
     # Use deterministic Vietnamese explanation (fast, zero second-pass LLM latency)
     controller = TimeManagerController(nlg_backend=None)
     resp = controller.analyze_and_propose(
         student_id=req.student_id,
-        events=merged_events,
-        available_shifts=_default_candidates(req.include_alt) if has_conflicting_daytime_work else None,
+        events=solver_events,
+        available_shifts=dynamic_cands,
         target_shifts=1,
     )
     is_advisory = any(

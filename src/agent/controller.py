@@ -200,8 +200,14 @@ class TimeManagerController:
 
         if solver_result is not None:
             if solver_result.status in ("OPTIMAL", "FEASIBLE") and solver_result.selected_shift_ids:
+                shift_labels = {
+                    "1300": "13:00–17:00",
+                    "1400": "14:00–18:00",
+                    "1800": "18:00–22:00",
+                    "1130": "11:30–15:30",
+                }
                 shift_text = ", ".join(
-                    "13:00–17:00" if "1300" in sid else ("11:30–15:30" if "1130" in sid else sid)
+                    next((lbl for k, lbl in shift_labels.items() if k in sid), sid)
                     for sid in solver_result.selected_shift_ids
                 )
                 lines.append(f"Gợi ý: bạn nên chọn ca làm {shift_text} để đủ thời gian di chuyển và nghỉ ngơi.")
