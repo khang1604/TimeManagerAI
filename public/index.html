@@ -331,8 +331,8 @@
         handleSend(textContent);
         return;
       }
-      const targetPerson = (window.prompt('Nhập tên nhân viên cần lọc trong bảng:', 'An') || 'An').trim();
-      addMsg('user', `[Tải ảnh bảng phân ca: ${file.name} — Nhân viên: ${targetPerson}]`);
+      const targetPerson = 'An';
+      addMsg('user', `[Tải ảnh lịch: ${file.name}]`);
       const loadingEl = addMsg('assistant', 'Đang đọc ảnh bảng phân ca và phân tích...', 'loadingImg');
       const url = backendInput.value.trim().replace(/\/$/, '');
       if (url) {
