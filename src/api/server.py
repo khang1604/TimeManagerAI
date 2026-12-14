@@ -333,12 +333,14 @@ def analyze_image(
     finally:
         tmp_path.unlink(missing_ok=True)
 
+    solver_events, dynamic_cands = _build_dynamic_candidates(parsed, include_alt)
+
     # Use deterministic Vietnamese explanation (fast, zero second-pass LLM latency)
     controller = TimeManagerController(nlg_backend=None)
     resp = controller.analyze_and_propose(
         student_id=student_id,
-        events=parsed,
-        available_shifts=_default_candidates(include_alt),
+        events=solver_events,
+        available_shifts=dynamic_cands,
         target_shifts=1,
     )
     return _serialize_response(parsed, resp)

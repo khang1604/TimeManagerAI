@@ -168,7 +168,7 @@
       return escapeHtml(str).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
     }
 
-    function addMsg(role, text, id = '') {
+    function addMsg(role, text, id = '', imageUrl = '') {
       const div = document.createElement('div');
       if (id) div.id = id;
       div.className = role === 'user'
@@ -177,6 +177,13 @@
       const label = role === 'user' ? 'Bạn' : 'TimeManager AI';
       const color = role === 'user' ? 'text-sky-300' : 'text-emerald-400';
       div.innerHTML = `<p class="font-semibold ${color} mb-1">${label}</p><div class="break-all sm:break-words">${formatChatText(text)}</div>`;
+      if (imageUrl) {
+        const img = document.createElement('img');
+        img.src = imageUrl;
+        img.alt = 'Ảnh lịch tải lên';
+        img.className = 'mt-2 max-h-56 rounded-lg border border-slate-700 object-contain bg-white';
+        div.appendChild(img);
+      }
       chatBox.appendChild(div);
       chatBox.scrollTop = chatBox.scrollHeight;
       return div;
@@ -332,7 +339,8 @@
         return;
       }
       const targetPerson = 'An';
-      addMsg('user', `[Tải ảnh lịch: ${file.name}]`);
+      const imgUrl = URL.createObjectURL(file);
+      addMsg('user', `[Tải ảnh lịch: ${file.name}]`, '', imgUrl);
       const loadingEl = addMsg('assistant', 'Đang đọc ảnh bảng phân ca và phân tích...', 'loadingImg');
       const url = backendInput.value.trim().replace(/\/$/, '');
       if (url) {

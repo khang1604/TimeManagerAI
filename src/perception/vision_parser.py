@@ -89,11 +89,11 @@ class OcrQwenAdapter:
         lines = self.ocr_engine.extract_lines(path)
         ocr_text = "\n".join(lines)
         prompt = (
-            f"Từ nội dung OCR bảng phân ca sau, chỉ trích xuất các ca làm việc (bỏ qua 'OFF') của nhân viên "
-            f"'{target_person}' (student_id='{student_id}') thành JSON array theo schema ScheduleEvent "
-            f"(các trường: event_id, student_id='{student_id}', title, event_type='work', "
-            f"start_at và end_at dạng ISO-8601 +07:00 bắt đầu từ ngày 2026-12-07 cho Thu 2, "
-            f"location_id='Store_Q1', is_fixed=false, priority=3, source='vision_parser', status='draft').\n\nOCR:\n{ocr_text}"
+            f"Từ nội dung OCR bảng lịch học / phân ca sau, hãy trích xuất TẤT CẢ các buổi học ('study') và ca làm ('work') "
+            f"(bỏ qua 'OFF'; nếu là bảng nhiều nhân viên thì chỉ lấy của '{target_person}', nếu là lịch cá nhân thì lấy toàn bộ các dòng). "
+            f"Trả về JSON array ngắn gọn, mỗi phần tử chỉ gồm các khóa: "
+            f"title, type ('study'|'work'), days (mảng số thứ trong tuần: 2..7, CN=8), "
+            f"start ('HH:MM' 24h), end ('HH:MM' 24h), diff (1-5 hoặc null), loc (địa điểm thật đọc được trong bảng hoặc null), fixed (true nếu là học, false nếu là ca làm).\n\nOCR:\n{ocr_text}"
         )
         events = parse_schedule_text(
             prompt,
