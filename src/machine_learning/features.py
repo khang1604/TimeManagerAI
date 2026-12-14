@@ -6,6 +6,7 @@ from collections import defaultdict
 from datetime import datetime
 from typing import Iterable
 
+from src.graph.conflict_graph import estimate_travel_minutes
 from src.perception.schemas import ScheduleEvent
 
 WEEKLY_FEATURE_COLUMNS: list[str] = [
@@ -81,9 +82,7 @@ def extract_weekly_features(
         if prev_ev.start_at.date() != next_ev.start_at.date():
             continue
         gap_min = (next_ev.start_at - prev_ev.end_at).total_seconds() / 60.0
-        t_move = 0.0
-        if prev_ev.location_id and next_ev.location_id and prev_ev.location_id != next_ev.location_id:
-            t_move = travel_map.get((prev_ev.location_id, next_ev.location_id), 20.0)
+        t_move = estimate_travel_minutes(prev_ev.location_id, next_ev.location_id, travel_map, 20.0)
         travel_minutes_week += t_move
 
         effective_rest = gap_min - t_move

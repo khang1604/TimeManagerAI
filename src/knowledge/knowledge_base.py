@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from src.graph.conflict_graph import estimate_travel_minutes
 from src.perception.schemas import ScheduleEvent
 
 RULES_PATH = Path(__file__).resolve().parent / "rules.json"
@@ -76,11 +77,7 @@ def extract_initial_facts(
             if ev_a.location_id is None or ev_b.location_id is None:
                 continue
 
-            t_move = (
-                travel_map.get((ev_a.location_id, ev_b.location_id), DEFAULT_TRAVEL_MINUTES)
-                if ev_a.location_id != ev_b.location_id
-                else 0.0
-            )
+            t_move = estimate_travel_minutes(ev_a.location_id, ev_b.location_id, travel_map, DEFAULT_TRAVEL_MINUTES)
             req_rest = REST_HEAVY_MINUTES if ev_a.is_heavy_study else REST_NORMAL_MINUTES
 
             if gap_min < t_move:

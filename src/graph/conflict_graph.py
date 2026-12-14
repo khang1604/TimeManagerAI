@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import networkx as nx
 
 from src.perception.schemas import ConflictEdge, ScheduleEvent
@@ -9,6 +10,29 @@ from src.perception.schemas import ConflictEdge, ScheduleEvent
 DEFAULT_TRAVEL_MINUTES = 20.0
 REST_HEAVY_MINUTES = 60.0
 REST_NORMAL_MINUTES = 45.0
+
+
+def estimate_travel_minutes(
+    loc_a: str | None,
+    loc_b: str | None,
+    travel_map: dict[tuple[str, str], float] | None = None,
+    default_minutes: float = DEFAULT_TRAVEL_MINUTES,
+) -> float:
+    """Estimate travel minutes between two locations, treating same-building rooms as 0."""
+    if not loc_a or not loc_b:
+        return 0.0
+    a_norm = loc_a.strip().lower()
+    b_norm = loc_b.strip().lower()
+    if a_norm == b_norm:
+        return 0.0
+    if travel_map and (loc_a, loc_b) in travel_map:
+        return travel_map[(loc_a, loc_b)]
+    # Same campus/building room codes like E1-08.16 vs E1-08.14 or B1-02 vs B1-05
+    m_a = re.match(r"^([a-z]+\d+)[-\s.]", a_norm)
+    m_b = re.match(r"^([a-z]+\d+)[-\s.]", b_norm)
+    if m_a and m_b and m_a.group(1) == m_b.group(1):
+        return 0.0
+    return default_minutes
 
 
 def build_conflict_graph(
@@ -49,9 +73,7 @@ def build_conflict_graph(
             if gap_min > 180.0:
                 continue
 
-            t_move = 0.0
-            if ev_a.location_id and ev_b.location_id and ev_a.location_id != ev_b.location_id:
-                t_move = travel_map.get((ev_a.location_id, ev_b.location_id), DEFAULT_TRAVEL_MINUTES)
+            t_move = estimate_travel_minutes(ev_a.location_id, ev_b.location_id, travel_map)
 
             req_rest = REST_HEAVY_MINUTES if ev_a.is_heavy_study else REST_NORMAL_MINUTES
             total_required = t_move + req_rest
