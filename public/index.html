@@ -260,31 +260,30 @@
         d.setDate(monday.getDate() + i);
         const dd = String(d.getDate()).padStart(2, '0');
         const mm = String(d.getMonth() + 1).padStart(2, '0');
-        return { label: dayLabels[i], dayNum: d.getDate(), badge: `${dd}/${mm}`, key: d.toISOString().slice(0, 10) };
+        return { label: dayLabels[i], dayNum: d.getDate(), badge: `${dd}/${mm}` };
       });
 
-      const slots = [
-        { name: 'Sáng', range: '06:00–11:30' },
-        { name: 'Trưa', range: '11:30–13:30' },
-        { name: 'Chiều', range: '13:30–18:00' },
-        { name: 'Tối', range: '18:00–02:00' },
-      ];
-      const grid = Array.from({ length: 4 }, () => Array.from({ length: 7 }, () => []));
+      const START_HOUR = 6;
+      const END_HOUR = 23;
+      const PX_PER_HOUR = 26;
+      const TOTAL_HEIGHT = (END_HOUR - START_HOUR) * PX_PER_HOUR;
 
+      const byDay = Array.from({ length: 7 }, () => []);
       events.forEach(e => {
-        const d = new Date(e.start_at);
-        if (Number.isNaN(d.getTime())) return;
-        const dIdx = (d.getDay() + 6) % 7;
-        const mins = d.getHours() * 60 + d.getMinutes();
-        let sIdx = 3;
-        if (mins >= 360 && mins < 690) sIdx = 0;
-        else if (mins >= 690 && mins < 810) sIdx = 1;
-        else if (mins >= 810 && mins < 1080) sIdx = 2;
-        grid[sIdx][dIdx].push(e);
+        const s = new Date(e.start_at);
+        const en = new Date(e.end_at);
+        if (Number.isNaN(s.getTime()) || Number.isNaN(en.getTime())) return;
+        const dIdx = (s.getDay() + 6) % 7;
+        const sMin = s.getHours() * 60 + s.getMinutes();
+        let eMin = en.getHours() * 60 + en.getMinutes();
+        if (en.getDate() !== s.getDate() || eMin <= sMin) eMin = END_HOUR * 60;
+        const clampedStart = Math.max(START_HOUR * 60, Math.min(END_HOUR * 60 - 20, sMin));
+        const clampedEnd = Math.min(END_HOUR * 60, Math.max(clampedStart + 25, eMin));
+        byDay[dIdx].push({ ev: e, sMin: clampedStart, eMin: clampedEnd });
       });
 
       const headerHtml = `
-        <div class="grid grid-cols-[84px_repeat(7,minmax(78px,1fr))] gap-1.5 mb-2 text-center items-end">
+        <div class="grid grid-cols-[52px_repeat(7,minmax(78px,1fr))] gap-1.5 mb-2 text-center items-end">
           <div></div>
           ${days.map(d => `
             <div class="flex flex-col items-center gap-0.5">
@@ -295,31 +294,53 @@
           `).join('')}
         </div>`;
 
-      const rowsHtml = slots.map((slot, sIdx) => `
-        <div class="grid grid-cols-[84px_repeat(7,minmax(78px,1fr))] gap-1.5 mb-1.5 items-stretch">
-          <div class="flex flex-col justify-center pr-2 text-right">
-            <span class="text-xs font-bold text-slate-200">${slot.name}</span>
-            <span class="text-[10px] text-slate-400">${slot.range}</span>
-          </div>
-          ${days.map((_, dIdx) => {
-            const cellEvents = grid[sIdx][dIdx];
-            const inner = cellEvents.map(e => {
-              const loc = (!e.location_id || e.location_id === 'null') ? '' : e.location_id;
-              const cls = e.event_type === 'work'
-                ? 'cal-work bg-emerald-900/60 border-emerald-500/50 text-emerald-100'
-                : 'cal-study bg-sky-900/60 border-sky-500/50 text-sky-100';
-              return `<div class="rounded-lg border px-1.5 py-1 text-[10px] leading-snug ${cls}">
-                <div class="font-semibold truncate" title="${escapeHtml(e.title)}">${escapeHtml(e.title)}</div>
-                <div class="opacity-90 whitespace-nowrap">${escapeHtml(e.start_at.slice(11, 16))}–${escapeHtml(e.end_at.slice(11, 16))}</div>
-                ${loc ? `<div class="opacity-75 truncate" title="${escapeHtml(loc)}">${escapeHtml(loc)}</div>` : ''}
-              </div>`;
-            }).join('');
-            return `<div class="min-h-[54px] rounded-xl bg-slate-950/50 border border-slate-800 p-1 space-y-1">${inner}</div>`;
-          }).join('')}
-        </div>
-      `).join('');
+      const hourLines = Array.from({ length: END_HOUR - START_HOUR + 1 }, (_, i) => {
+        const h = START_HOUR + i;
+        const top = i * PX_PER_HOUR;
+        return `<div class="absolute left-0 right-0 border-t border-slate-800/70 pointer-events-none" style="top:${top}px"></div>`;
+      }).join('');
 
-      el.innerHTML = `<div class="min-w-[650px]">${headerHtml}${rowsHtml}</div>`;
+      const hourLabels = Array.from({ length: END_HOUR - START_HOUR + 1 }, (_, i) => {
+        const h = START_HOUR + i;
+        const top = Math.max(0, i * PX_PER_HOUR - 7);
+        return `<div class="absolute right-2 text-[10px] text-slate-400 leading-none" style="top:${top}px">${String(h).padStart(2, '0')}:00</div>`;
+      }).join('');
+
+      const colsHtml = byDay.map(dayItems => {
+        dayItems.sort((a, b) => a.sMin - b.sMin);
+        const cards = dayItems.map((item, idx) => {
+          const prev = idx > 0 ? dayItems[idx - 1] : null;
+          const next = idx + 1 < dayItems.length ? dayItems[idx + 1] : null;
+          const overlapsPrev = prev && item.sMin < prev.eMin;
+          const overlapsNext = next && next.sMin < item.eMin;
+          const posStyle = overlapsPrev
+            ? 'left:50%;width:calc(50% - 2px);'
+            : (overlapsNext ? 'left:2px;width:calc(50% - 3px);' : 'left:2px;right:2px;');
+
+          const top = ((item.sMin - START_HOUR * 60) / 60) * PX_PER_HOUR;
+          const height = Math.max(22, ((item.eMin - item.sMin) / 60) * PX_PER_HOUR);
+          const e = item.ev;
+          const loc = (!e.location_id || e.location_id === 'null') ? '' : e.location_id;
+          const cls = e.event_type === 'work'
+            ? 'cal-work bg-emerald-900/75 border-emerald-500/60 text-emerald-100'
+            : 'cal-study bg-sky-900/75 border-sky-500/60 text-sky-100';
+          const tip = `${e.title} (${e.start_at.slice(11, 16)}–${e.end_at.slice(11, 16)})${loc ? ' · ' + loc : ''}`;
+          return `<div class="absolute rounded-lg border px-1.5 py-0.5 text-[10px] leading-tight overflow-hidden ${cls}" style="top:${top}px;height:${height}px;${posStyle}" title="${escapeHtml(tip)}">
+            <div class="font-semibold truncate">${escapeHtml(e.title)}</div>
+            <div class="opacity-90 whitespace-nowrap">${escapeHtml(e.start_at.slice(11, 16))}–${escapeHtml(e.end_at.slice(11, 16))}</div>
+            ${height >= 42 && loc ? `<div class="opacity-75 truncate">${escapeHtml(loc)}</div>` : ''}
+          </div>`;
+        }).join('');
+        return `<div class="relative rounded-xl bg-slate-950/50 border border-slate-800 overflow-hidden" style="height:${TOTAL_HEIGHT}px">${hourLines}${cards}</div>`;
+      }).join('');
+
+      const bodyHtml = `
+        <div class="grid grid-cols-[52px_repeat(7,minmax(78px,1fr))] gap-1.5 items-start">
+          <div class="relative" style="height:${TOTAL_HEIGHT}px">${hourLabels}</div>
+          ${colsHtml}
+        </div>`;
+
+      el.innerHTML = `<div class="min-w-[640px]">${headerHtml}${bodyHtml}</div>`;
     }
 
     const CONCLUSION_VI = {
