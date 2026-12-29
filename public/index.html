@@ -176,7 +176,7 @@
         : 'bg-slate-800/80 border border-slate-700 rounded-xl p-3 mr-4 break-words whitespace-pre-wrap';
       const label = role === 'user' ? 'Bạn' : 'TimeManager AI';
       const color = role === 'user' ? 'text-sky-300' : 'text-emerald-400';
-      div.innerHTML = `<p class="font-semibold ${color} mb-1">${label}</p><div class="break-all sm:break-words">${formatChatText(text)}</div>`;
+      div.innerHTML = `<p class="font-semibold ${color} mb-1">${label}</p><div class="break-words">${formatChatText(text)}</div>`;
       if (imageUrl) {
         const img = document.createElement('img');
         img.src = imageUrl;

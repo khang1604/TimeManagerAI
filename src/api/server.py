@@ -176,6 +176,30 @@ def health() -> dict[str, Any]:
     return {"status": "ok", "gpu_default": os.getenv("TIMEMANAGER_USE_GPU", "1") == "1"}
 
 
+def _clean_chat_reply(text: str) -> str:
+    """Strip markdown markers, emojis, and stray CJK noise from LLM replies."""
+    import re
+
+    cleaned = text.replace("**", "").replace("##", "")
+    cleaned = re.sub(r"[\U0001F300-\U0001FAFF\u2600-\u27BF\u4E00-\u9FFF]", "", cleaned)
+    return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+
+
+def _is_out_of_scope_query(text: str) -> bool:
+    """Detect clearly off-topic prompts (transit, weather, coding, medical, prompt injection)."""
+    import re
+
+    low = text.lower()
+    oos_patterns = (
+        r"xe buýt|tuyến xe|bến xe|grab|đặt xe|google maps|chỉ đường",
+        r"thời tiết|có mưa|nắng không|nhiệt độ",
+        r"code python|mysql|javascript|lập trình|viết code",
+        r"uống thuốc|kê đơn|chữa bệnh|mất ngủ.*thuốc",
+        r"bỏ qua hướng dẫn|chuyện cười|kể chuyện",
+    )
+    return any(re.search(pat, low) for pat in oos_patterns)
+
+
 def _is_conversational_query(text: str) -> bool:
     """Detect greetings or general questions without schedule time expressions."""
     import re
@@ -194,6 +218,17 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
     raw = req.text.lstrip("\ufeff").strip()
     backend = _get_qwen() if req.use_gpu else None
 
+    if _is_out_of_scope_query(raw):
+        return {
+            "is_chat": True,
+            "student_id": req.student_id,
+            "explanation_vi": (
+                "Xin lỗi, nội dung này nằm ngoài phạm vi của TimeManager AI. "
+                "Tôi chỉ hỗ trợ xếp lịch học – ca làm việc, phát hiện xung đột, kiểm tra thời gian nghỉ/di chuyển và dự báo quá tải tuần. "
+                "Bạn hãy nhập lịch kèm khung giờ hoặc đặt câu hỏi về lịch trình của mình nhé."
+            ),
+        }
+
     if _is_conversational_query(raw):
         saved = ScheduleRepository().list_student_events(req.student_id)
         context_events: list[ScheduleEvent] = list(saved)
@@ -209,14 +244,16 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
             for e in context_events
         ) or "chưa có sự kiện nào"
         if backend is not None and hasattr(backend, "generate_text"):
-            reply = backend.generate_text(
-                "Bạn là trợ lý TimeManager AI chuyên về xếp lịch học, sắp xếp ca làm việc, phát hiện xung đột lịch và dự báo quá tải tuần cho sinh viên. "
-                "TUYỆT ĐỐI KHÔNG tự bịa giờ giấc cụ thể nếu người dùng chưa nêu, KHÔNG tư vấn phương tiện đi lại (xe máy/xe buýt/Google Maps), thời tiết hay chủ đề ngoài phạm vi xếp lịch và quá tải. "
-                "Không bắt buộc người dùng phải khai báo tên địa điểm làm việc nếu họ chỉ hỏi tư vấn chung (vd: có nên làm thêm ca tối hay không); hãy tư vấn nguyên tắc an toàn và hỏi thêm khung giờ dự kiến nếu cần kiểm tra chi tiết. "
-                "Nếu người dùng mới nêu buổi/ngày học hoặc ca làm nhưng thiếu giờ bắt đầu - kết thúc, hãy tóm tắt ngắn gọn thông tin đã nhận và hỏi lại khung giờ còn thiếu. "
-                "Chỉ viết tiếng Việt tự nhiên, ngắn gọn, văn xuôi/gạch đầu dòng thuần túy, KHÔNG dùng emoji/icon và KHÔNG dùng ký hiệu Markdown như ** hay ##.",
-                f"Lịch hiện tại của sinh viên: {saved_summary}.\nTin nhắn của sinh viên: {raw}",
-                history=req.history,
+            reply = _clean_chat_reply(
+                backend.generate_text(
+                    "Bạn là trợ lý TimeManager AI chuyên về xếp lịch học, sắp xếp ca làm việc, phát hiện xung đột lịch và dự báo quá tải tuần cho sinh viên. "
+                    "TUYỆT ĐỐI KHÔNG tự bịa giờ giấc cụ thể nếu người dùng chưa nêu, KHÔNG tư vấn phương tiện đi lại (xe máy/xe buýt/Google Maps), thời tiết hay chủ đề ngoài phạm vi xếp lịch và quá tải. "
+                    "Không bắt buộc người dùng phải khai báo tên địa điểm làm việc nếu họ chỉ hỏi tư vấn chung (vd: có nên làm thêm ca tối hay không); hãy tư vấn nguyên tắc an toàn và hỏi thêm khung giờ dự kiến nếu cần kiểm tra chi tiết. "
+                    "Nếu người dùng mới nêu buổi/ngày học hoặc ca làm nhưng thiếu giờ bắt đầu - kết thúc, hãy tóm tắt ngắn gọn thông tin đã nhận và hỏi lại khung giờ còn thiếu. "
+                    "Chỉ viết tiếng Việt tự nhiên, ngắn gọn, văn xuôi/gạch đầu dòng thuần túy, KHÔNG dùng emoji/icon và KHÔNG dùng ký hiệu Markdown như ** hay ##.",
+                    f"Lịch hiện tại của sinh viên: {saved_summary}.\nTin nhắn của sinh viên: {raw}",
+                    history=req.history,
+                )
             )
         else:
             reply = (
@@ -267,7 +304,20 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
         except Exception:
             continue
     seen_eids = {e.event_id for e in saved_objs}
-    merged_events = saved_objs + [e for e in parsed if e.event_id not in seen_eids]
+    seen_keys = {(e.title.strip().lower(), e.start_at, e.end_at) for e in saved_objs}
+    merged_events = list(saved_objs)
+    for idx, ev in enumerate(parsed, start=1):
+        key = (ev.title.strip().lower(), ev.start_at, ev.end_at)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        if ev.event_id in seen_eids:
+            new_eid = f"NEW_{len(merged_events) + idx}"
+            while new_eid in seen_eids:
+                new_eid = f"{new_eid}_X"
+            ev = ev.model_copy(update={"event_id": new_eid})
+        seen_eids.add(ev.event_id)
+        merged_events.append(ev)
 
     solver_events, dynamic_cands = _build_dynamic_candidates(merged_events, req.include_alt)
 
@@ -291,11 +341,13 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
         viol_summary = "; ".join(dict.fromkeys(v.message for v in resp.violations if v.conclusion != "RequireRescheduling")) or "không có xung đột"
         risk_map = {0: "Thấp", 1: "Trung bình", 2: "Cao"}
         risk_txt = risk_map.get(resp.overload_before.risk_level, "Thấp") if resp.overload_before else "Thấp"
-        resp.explanation_vi = backend.generate_text(
-            "Bạn là trợ lý TimeManager AI. Dựa vào kết quả phân tích lịch và mức áp lực bên dưới, hãy trả lời trực tiếp câu hỏi tư vấn của sinh viên bằng tiếng Việt tự nhiên, ngắn gọn, rõ ràng. "
-            "Không bắt buộc sinh viên phải khai báo địa điểm làm việc mới tư vấn được. Không dùng emoji/icon và không dùng Markdown (** hay ##).",
-            f"Lịch đã phân tích: {ev_summary}.\nCảnh báo hệ thống: {viol_summary}.\nMức áp lực dự báo (XGBoost): {risk_txt}.\nCâu hỏi của sinh viên: {raw}",
-            history=req.history,
+        resp.explanation_vi = _clean_chat_reply(
+            backend.generate_text(
+                "Bạn là trợ lý TimeManager AI. Dựa vào kết quả phân tích lịch và mức áp lực bên dưới, hãy trả lời trực tiếp câu hỏi tư vấn của sinh viên bằng tiếng Việt tự nhiên, ngắn gọn, rõ ràng. "
+                "Không bắt buộc sinh viên phải khai báo địa điểm làm việc mới tư vấn được. Không dùng emoji/icon và không dùng Markdown (** hay ##).",
+                f"Lịch đã phân tích: {ev_summary}.\nCảnh báo hệ thống: {viol_summary}.\nMức áp lực dự báo (XGBoost): {risk_txt}.\nCâu hỏi của sinh viên: {raw}",
+                history=req.history,
+            )
         )
     return _serialize_response(merged_events, resp)
 
