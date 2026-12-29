@@ -73,15 +73,20 @@
 
     <!-- Results Column -->
     <section class="lg:col-span-6 space-y-4">
-      <div class="space-y-4">
-        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-          <h2 class="text-sm font-semibold text-slate-300 mb-2">Lịch hiện tại</h2>
-          <div id="beforeTable" class="text-xs text-slate-400 overflow-x-auto">Chưa có dữ liệu.</div>
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div class="inline-flex rounded-xl bg-slate-800 p-1 text-xs font-medium">
+            <button type="button" data-cal-tab="proposed" class="cal-tab px-3 py-1.5 rounded-lg bg-emerald-600 text-white transition">Lịch đề xuất</button>
+            <button type="button" data-cal-tab="before" class="cal-tab px-3 py-1.5 rounded-lg text-slate-300 hover:text-slate-100 transition">Lịch hiện tại</button>
+            <button type="button" data-cal-tab="saved" class="cal-tab px-3 py-1.5 rounded-lg text-slate-300 hover:text-slate-100 transition">Lịch đã lưu</button>
+          </div>
+          <div class="flex items-center gap-3 text-[11px] text-slate-400">
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-sky-500 inline-block"></span>Học</span>
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block"></span>Làm việc</span>
+            <button id="clearSavedBtn" type="button" class="text-rose-400 hover:text-rose-300 ml-1">Xóa lịch đã lưu</button>
+          </div>
         </div>
-        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-          <h2 class="text-sm font-semibold text-emerald-400 mb-2">Lịch đề xuất</h2>
-          <div id="afterTable" class="text-xs text-slate-400 overflow-x-auto">Chưa có dữ liệu.</div>
-        </div>
+        <div id="calendarView" class="text-xs text-slate-400 overflow-x-auto">Chưa có dữ liệu.</div>
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -99,14 +104,6 @@
         <span id="confirmMsg" class="text-xs text-slate-400">Kiểm tra lại lịch đề xuất trước khi lưu.</span>
         <button id="confirmBtn" disabled class="rounded-xl bg-emerald-600 disabled:opacity-40 hover:bg-emerald-500 px-4 py-2 text-sm font-semibold">Lưu lịch</button>
       </div>
-
-      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-        <div class="flex items-center justify-between mb-2">
-          <h2 class="text-sm font-semibold text-slate-200">Lịch đã lưu</h2>
-          <button id="clearSavedBtn" class="text-xs text-rose-400 hover:text-rose-300">Xóa lịch đã lưu</button>
-        </div>
-        <div id="savedTable" class="text-xs text-slate-400 overflow-x-auto">Chưa có lịch nào được lưu.</div>
-      </div>
     </section>
   </main>
 
@@ -114,9 +111,43 @@
     const backendInput = document.getElementById('backendUrl');
     const connStatus = document.getElementById('connStatus');
     const chatBox = document.getElementById('chatBox');
+    let lastBefore = [];
     let lastProposed = [];
+    let activeCalTab = 'proposed';
     let shapChartInstance = null;
     const chatHistory = [];
+
+    function renderActiveCalendar() {
+      const dataMap = {
+        proposed: lastProposed,
+        before: lastBefore,
+        saved: getSavedSchedule(),
+      };
+      const emptyMap = {
+        proposed: 'Chưa có dữ liệu.',
+        before: 'Chưa có dữ liệu.',
+        saved: 'Chưa có lịch nào được lưu.',
+      };
+      const items = dataMap[activeCalTab] || [];
+      if (!items.length) {
+        document.getElementById('calendarView').textContent = emptyMap[activeCalTab];
+        return;
+      }
+      renderEvents('calendarView', items);
+    }
+
+    document.querySelectorAll('.cal-tab').forEach(btn => {
+      btn.onclick = () => {
+        activeCalTab = btn.dataset.calTab;
+        document.querySelectorAll('.cal-tab').forEach(b => {
+          const active = b.dataset.calTab === activeCalTab;
+          b.className = active
+            ? 'cal-tab px-3 py-1.5 rounded-lg bg-emerald-600 text-white transition'
+            : 'cal-tab px-3 py-1.5 rounded-lg text-slate-300 hover:text-slate-100 transition';
+        });
+        renderActiveCalendar();
+      };
+    });
 
     const themeBtn = document.getElementById('themeToggle');
     const themeLabel = document.getElementById('themeLabel');
@@ -141,10 +172,7 @@
     }
 
     function renderSavedSchedule() {
-      const saved = getSavedSchedule();
-      const el = document.getElementById('savedTable');
-      if (!saved.length) { el.textContent = 'Chưa có lịch nào được lưu.'; return; }
-      renderEvents('savedTable', saved);
+      if (activeCalTab === 'saved') renderActiveCalendar();
     }
 
     async function syncSavedFromNeon() {
@@ -203,7 +231,9 @@
     checkBackend();
 
     function escapeHtml(str) {
-      return String(str ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+      return String(str ?? '')
+        .replace(/[\u4E00-\u9FFF]/g, '')
+        .replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
     }
 
     function formatChatText(str) {
@@ -263,12 +293,9 @@
         return { label: dayLabels[i], dayNum: d.getDate(), badge: `${dd}/${mm}` };
       });
 
-      const START_HOUR = 6;
-      const END_HOUR = 23;
-      const PX_PER_HOUR = 26;
-      const TOTAL_HEIGHT = (END_HOUR - START_HOUR) * PX_PER_HOUR;
-
       const byDay = Array.from({ length: 7 }, () => []);
+      let minMin = 7 * 60;
+      let maxMin = 22 * 60;
       events.forEach(e => {
         const s = new Date(e.start_at);
         const en = new Date(e.end_at);
@@ -276,34 +303,43 @@
         const dIdx = (s.getDay() + 6) % 7;
         const sMin = s.getHours() * 60 + s.getMinutes();
         let eMin = en.getHours() * 60 + en.getMinutes();
-        if (en.getDate() !== s.getDate() || eMin <= sMin) eMin = END_HOUR * 60;
-        const clampedStart = Math.max(START_HOUR * 60, Math.min(END_HOUR * 60 - 20, sMin));
-        const clampedEnd = Math.min(END_HOUR * 60, Math.max(clampedStart + 25, eMin));
-        byDay[dIdx].push({ ev: e, sMin: clampedStart, eMin: clampedEnd });
+        if (en.getDate() !== s.getDate() || eMin <= sMin) eMin = 23 * 60;
+        minMin = Math.min(minMin, sMin);
+        maxMin = Math.max(maxMin, eMin);
+        byDay[dIdx].push({ ev: e, sMin, eMin });
       });
 
+      const START_HOUR = Math.max(6, Math.floor(minMin / 60));
+      const END_HOUR = Math.min(23, Math.ceil(maxMin / 60));
+      const PX_PER_HOUR = 24;
+      const TOTAL_HEIGHT = Math.max(240, (END_HOUR - START_HOUR) * PX_PER_HOUR);
+
+      byDay.forEach(list => list.forEach(item => {
+        item.sMin = Math.max(START_HOUR * 60, Math.min(END_HOUR * 60 - 20, item.sMin));
+        item.eMin = Math.min(END_HOUR * 60, Math.max(item.sMin + 24, item.eMin));
+      }));
+
       const headerHtml = `
-        <div class="grid grid-cols-[52px_repeat(7,minmax(78px,1fr))] gap-1.5 mb-2 text-center items-end">
+        <div class="grid grid-cols-[46px_repeat(7,minmax(76px,1fr))] gap-1.5 mb-2 text-center items-end">
           <div></div>
           ${days.map(d => `
             <div class="flex flex-col items-center gap-0.5">
               <span class="text-[11px] font-medium text-slate-400">${d.label}</span>
-              <span class="text-base font-bold text-slate-100 leading-tight">${d.dayNum}</span>
+              <span class="text-sm font-bold text-slate-100 leading-tight">${d.dayNum}</span>
               <span class="px-2 py-0.5 rounded-full bg-lime-600 text-white text-[10px] font-semibold">${d.badge}</span>
             </div>
           `).join('')}
         </div>`;
 
       const hourLines = Array.from({ length: END_HOUR - START_HOUR + 1 }, (_, i) => {
-        const h = START_HOUR + i;
         const top = i * PX_PER_HOUR;
         return `<div class="absolute left-0 right-0 border-t border-slate-800/70 pointer-events-none" style="top:${top}px"></div>`;
       }).join('');
 
       const hourLabels = Array.from({ length: END_HOUR - START_HOUR + 1 }, (_, i) => {
         const h = START_HOUR + i;
-        const top = Math.max(0, i * PX_PER_HOUR - 7);
-        return `<div class="absolute right-2 text-[10px] text-slate-400 leading-none" style="top:${top}px">${String(h).padStart(2, '0')}:00</div>`;
+        const top = i * PX_PER_HOUR;
+        return `<div class="absolute right-2 text-[10px] text-slate-400 leading-none -translate-y-1/2" style="top:${top}px">${String(h).padStart(2, '0')}:00</div>`;
       }).join('');
 
       const colsHtml = byDay.map(dayItems => {
@@ -322,20 +358,20 @@
           const e = item.ev;
           const loc = (!e.location_id || e.location_id === 'null') ? '' : e.location_id;
           const cls = e.event_type === 'work'
-            ? 'cal-work bg-emerald-900/75 border-emerald-500/60 text-emerald-100'
-            : 'cal-study bg-sky-900/75 border-sky-500/60 text-sky-100';
+            ? 'cal-work bg-emerald-900/75 border-emerald-500/60 text-emerald-100 shadow-sm'
+            : 'cal-study bg-sky-900/75 border-sky-500/60 text-sky-100 shadow-sm';
           const tip = `${e.title} (${e.start_at.slice(11, 16)}–${e.end_at.slice(11, 16)})${loc ? ' · ' + loc : ''}`;
           return `<div class="absolute rounded-lg border px-1.5 py-0.5 text-[10px] leading-tight overflow-hidden ${cls}" style="top:${top}px;height:${height}px;${posStyle}" title="${escapeHtml(tip)}">
             <div class="font-semibold truncate">${escapeHtml(e.title)}</div>
             <div class="opacity-90 whitespace-nowrap">${escapeHtml(e.start_at.slice(11, 16))}–${escapeHtml(e.end_at.slice(11, 16))}</div>
-            ${height >= 42 && loc ? `<div class="opacity-75 truncate">${escapeHtml(loc)}</div>` : ''}
+            ${height >= 40 && loc ? `<div class="opacity-75 truncate">${escapeHtml(loc)}</div>` : ''}
           </div>`;
         }).join('');
         return `<div class="relative rounded-xl bg-slate-950/50 border border-slate-800 overflow-hidden" style="height:${TOTAL_HEIGHT}px">${hourLines}${cards}</div>`;
       }).join('');
 
       const bodyHtml = `
-        <div class="grid grid-cols-[52px_repeat(7,minmax(78px,1fr))] gap-1.5 items-start">
+        <div class="grid grid-cols-[46px_repeat(7,minmax(76px,1fr))] gap-1.5 items-start pt-2">
           <div class="relative" style="height:${TOTAL_HEIGHT}px">${hourLabels}</div>
           ${colsHtml}
         </div>`;
@@ -379,9 +415,9 @@
       chatHistory.push({ role: 'assistant', content: data.explanation_vi });
       addMsg('assistant', data.explanation_vi);
       if (data.is_chat) return;
-      renderEvents('beforeTable', data.before_events);
-      renderEvents('afterTable', data.proposed_events);
+      lastBefore = data.before_events || [];
       lastProposed = data.proposed_events || [];
+      renderActiveCalendar();
       document.getElementById('confirmBtn').disabled = lastProposed.length === 0;
       document.getElementById('confirmMsg').textContent = 'Kiểm tra lại lịch đề xuất trước khi lưu.';
 
