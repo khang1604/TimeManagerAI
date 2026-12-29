@@ -209,6 +209,7 @@ def _strip_code_fences(raw: str) -> str:
 
 
 _BAD_TZ_RE = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+07:)[^\"]+")
+_CJK_RE = re.compile(r"[\u4E00-\u9FFF]+")
 
 
 def _sanitize_extracted_item(
@@ -216,11 +217,16 @@ def _sanitize_extracted_item(
     default_student_id: str = "SV001",
     default_event_type: str = "study",
 ) -> dict[str, Any]:
-    """Repair minor 4-bit LLM glitches (tz suffix, overnight end_at, omitted defaults)."""
+    """Repair minor 4-bit LLM glitches (tz suffix, overnight end_at, stray CJK tokens, omitted defaults)."""
     fixed = dict(item)
     fixed.setdefault("student_id", default_student_id)
     fixed.setdefault("event_type", default_event_type)
-    fixed.setdefault("title", "Sự kiện")
+    raw_title = _CJK_RE.sub("", str(fixed.get("title") or "Sự kiện")).strip()
+    fixed["title"] = raw_title or "Sự kiện"
+    loc_val = fixed.get("location_id")
+    if isinstance(loc_val, str):
+        loc_val = _CJK_RE.sub("", loc_val).strip()
+        fixed["location_id"] = loc_val
     if str(fixed.get("location_id") or "").strip().lower() in ("null", "none", ""):
         fixed["location_id"] = None
     for key in ("start_at", "end_at"):
