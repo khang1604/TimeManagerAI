@@ -71,3 +71,31 @@ Sau khi train xong LoRA adapter, triển khai theo **3 bước kiểm định b�
    - **Latency p95 trên T4:** $\le 8$ giây/lượt.
 2. **Bước 2 — Kiểm tra hồi quy phần mềm (`pytest tests/ -v`):** Bảo đảm toàn bộ `30/30` unit/integration tests vẫn PASS `100%` (không làm hỏng Graph Coloring, Forward Chaining, CP-SAT hay XGBoost).
 3. **Bước 3 — Kiểm thử đầu cuối trên Web (`https://timemanagerai.vercel.app/`):** Chạy lại trực tiếp 6 tình huống đại diện (văn bản tự nhiên, thiếu giờ, hỏi tư vấn, bẫy ngoài phạm vi, ảnh bảng lịch, lưu Neon Postgres) trên trình duyệt trước giờ thuyết trình.
+
+---
+
+## 5. Lộ trình Xen kẽ `Test -> Fix/Train -> Validation` (4 Vòng lặp thực chiến)
+
+Thay vì train một lần rồi mới kiểm thử, quy trình được chia thành **4 vòng lặp khép kín**. Sau mỗi vòng phải vượt qua **Validation Gate** mới bước sang vòng tiếp theo để kịp thời phát hiện và vá lỗi ngay khi mới phát sinh.
+
+### Vòng 1 — Vá lỗi Routing, Sanitizer & Guardrail (Mức Code)
+1. **Test tìm lỗi:** Chạy `.\.venv\Scripts\python.exe -m pytest tests/ -v` và `.\.venv\Scripts\python.exe -m experiments.prompt_eval --mode live`.
+2. **Fix lỗi ngay:** Rà soát `prompt_eval_report.json` để vá các lỗi không cần train lại model (như chặn câu hỏi ngoài phạm vi `_is_out_of_scope_query`, lọc ký tự CJK `_CJK_RE`, sửa lỗi trùng `event_id` khi gộp lịch).
+3. **Validation Gate 1:** `pytest` đạt `30/30 PASS`; nhóm `OUT_OF_SCOPE_TRAP` và `MISSING_INFO` đạt `100%` trên bản live Colab.
+
+### Vòng 2 — Thu thập lỗi thực tế & Chia tập Train/Val/Test (Mức Dữ liệu)
+1. **Test tìm lỗi mở rộng:** Bổ sung thêm tình huống người dùng thật (teencode, câu thiếu địa điểm, ảnh bảng lịch, hội thoại 3–4 lượt) và chạy lại `prompt_eval.py --mode live` để gom toàn bộ ca fail mới.
+2. **Chuẩn hóa dữ liệu SFT:** Biên tập `450–600` hội thoại ChatML JSONL chuẩn xác (không `**`, không emoji, không CJK), chia **70% Train / 15% Validation / 15% Test** theo từng kịch bản gốc.
+3. **Validation Gate 2:** Kiểm tra `0%` trùng lặp kịch bản giữa `Train` và `Val/Test`; `100%` mẫu JSONL hợp lệ schema `ScheduleEvent`.
+
+### Vòng 3 — Train QLoRA xen kẽ Validation từng Epoch (Mức Mô hình trên Colab T4)
+1. **Train Epoch 1:** Chạy QLoRA 4-bit (`r=16, alpha=32, lr=2e-4`) trên tập `Train`.
+2. **Validation & Sửa dữ liệu giữa chừng:** Dừng đánh giá trên tập `Validation` (`~80` mẫu) sau Epoch 1 và Epoch 2:
+   - Nếu `NLU Accuracy` còn yếu ở dạng câu nào $\rightarrow$ bổ sung thêm 10–15 mẫu tương tự vào `Train`.
+   - Nếu `val_loss` bắt đầu tăng trong khi `train_loss` giảm $\rightarrow$ dừng sớm (*early stopping*) hoặc giảm `learning_rate` để chống overfit.
+3. **Validation Gate 3:** Chọn checkpoint tốt nhất đạt `Scope Adherence >= 98%`, `NLU Accuracy >= 95%`, `Format Cleanliness = 100%`.
+
+### Vòng 4 — Test Độc Lập & Nghiệm thu End-to-End trên Web
+1. **Test mù (*Blind Test*):** Chạy model đã chọn trên tập `Test` giữ riêng (`15%` + `30` ca `prompt_eval_cases.json`) và kiểm thử trực tiếp trên giao diện `https://timemanagerai.vercel.app/` (nhập lịch nhiều ngày, tải ảnh `test_schedule_hutech.png`, kiểm tra lưới Google Calendar, lưu Neon Postgres).
+2. **Fix lỗi cuối (nếu có):** Chỉ vá các lỗi hiển thị UI hoặc cấu hình prompt hệ thống nhỏ rồi chạy kiểm tra hồi quy lại.
+3. **Validation Gate cuối (Sẵn sàng Demo):** Toàn bộ `30/30` `pytest` PASS, web chạy mượt ở cả Light/Dark Mode, `Latency p95 <= 8s` trên Colab T4.
