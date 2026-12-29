@@ -6,12 +6,36 @@
   <title>TimeManager AI — Trợ lý Xếp lịch & Dự báo Quá tải</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <style>
+    body.light { background-color: #f8fafc !important; color: #0f172a !important; }
+    body.light header { background-color: rgba(255, 255, 255, 0.9) !important; border-color: #e2e8f0 !important; }
+    body.light .bg-slate-900 { background-color: #ffffff !important; }
+    body.light .bg-slate-800, body.light .bg-slate-800\/80 { background-color: #f1f5f9 !important; }
+    body.light .bg-slate-950\/50 { background-color: #f8fafc !important; }
+    body.light .bg-sky-950\/60 { background-color: #e0f2fe !important; border-color: #7dd3fc !important; }
+    body.light .border-slate-800, body.light .border-slate-700 { border-color: #cbd5e1 !important; }
+    body.light .text-slate-100, body.light .text-slate-200 { color: #0f172a !important; }
+    body.light .text-slate-300 { color: #334155 !important; }
+    body.light .text-slate-400 { color: #64748b !important; }
+    body.light .text-sky-300, body.light .text-sky-400 { color: #0284c7 !important; }
+    body.light .text-emerald-400 { color: #059669 !important; }
+    body.light .text-amber-300, body.light .text-amber-400 { color: #d97706 !important; }
+    body.light .cal-study { background-color: #e0f2fe !important; border-color: #38bdf8 !important; color: #0c4a6e !important; }
+    body.light .cal-work { background-color: #d1fae5 !important; border-color: #34d399 !important; color: #064e3b !important; }
+    body.light button.bg-sky-600, body.light button.bg-emerald-600 { color: #ffffff !important; }
+  </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col">
   <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur px-6 py-4 flex flex-wrap items-center justify-between gap-4">
     <div>
       <h1 class="text-xl font-bold text-sky-400">TimeManager AI</h1>
       <p class="text-xs text-slate-400">Trợ lý xếp lịch học – ca làm việc &amp; dự báo quá tải</p>
+    </div>
+    <div class="flex items-center gap-2">
+      <button id="themeToggle" type="button" aria-label="Chuyển giao diện sáng tối" class="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 transition">
+        <svg id="themeIcon" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m8.66-10h-1M4.34 12h-1m15.02 6.36l-.7-.7M6.34 6.34l-.7-.7m12.72 0l-.7.7M6.34 17.66l-.7.7M12 8a4 4 0 100 8 4 4 0 000-8z"/></svg>
+        <span id="themeLabel">Giao diện sáng</span>
+      </button>
     </div>
     <div class="hidden items-center gap-2">
       <span id="connStatus" class="text-xs px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300">Chế độ cơ bản</span>
@@ -49,14 +73,14 @@
 
     <!-- Results Column -->
     <section class="lg:col-span-6 space-y-4">
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div class="space-y-4">
         <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
           <h2 class="text-sm font-semibold text-slate-300 mb-2">Lịch hiện tại</h2>
-          <div id="beforeTable" class="text-xs text-slate-400">Chưa có dữ liệu.</div>
+          <div id="beforeTable" class="text-xs text-slate-400 overflow-x-auto">Chưa có dữ liệu.</div>
         </div>
         <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
           <h2 class="text-sm font-semibold text-emerald-400 mb-2">Lịch đề xuất</h2>
-          <div id="afterTable" class="text-xs text-slate-400">Chưa có dữ liệu.</div>
+          <div id="afterTable" class="text-xs text-slate-400 overflow-x-auto">Chưa có dữ liệu.</div>
         </div>
       </div>
 
@@ -81,7 +105,7 @@
           <h2 class="text-sm font-semibold text-slate-200">Lịch đã lưu</h2>
           <button id="clearSavedBtn" class="text-xs text-rose-400 hover:text-rose-300">Xóa lịch đã lưu</button>
         </div>
-        <div id="savedTable" class="text-xs text-slate-400">Chưa có lịch nào được lưu.</div>
+        <div id="savedTable" class="text-xs text-slate-400 overflow-x-auto">Chưa có lịch nào được lưu.</div>
       </div>
     </section>
   </main>
@@ -93,6 +117,24 @@
     let lastProposed = [];
     let shapChartInstance = null;
     const chatHistory = [];
+
+    const themeBtn = document.getElementById('themeToggle');
+    const themeLabel = document.getElementById('themeLabel');
+    function applyTheme(mode) {
+      const isLight = mode === 'light';
+      document.body.classList.toggle('light', isLight);
+      themeLabel.textContent = isLight ? 'Giao diện tối' : 'Giao diện sáng';
+      localStorage.setItem('tm_theme', mode);
+      if (shapChartInstance) {
+        const tickCol = isLight ? '#334155' : '#e2e8f0';
+        const xCol = isLight ? '#64748b' : '#94a3b8';
+        shapChartInstance.options.scales.x.ticks.color = xCol;
+        shapChartInstance.options.scales.y.ticks.color = tickCol;
+        shapChartInstance.update();
+      }
+    }
+    applyTheme(localStorage.getItem('tm_theme') || 'dark');
+    themeBtn.onclick = () => applyTheme(document.body.classList.contains('light') ? 'dark' : 'light');
 
     function getSavedSchedule() {
       try { return JSON.parse(localStorage.getItem('tm_saved_schedule') || '[]'); } catch { return []; }
@@ -201,12 +243,83 @@
     function renderEvents(elId, events) {
       const el = document.getElementById(elId);
       if (!events || !events.length) { el.textContent = 'Không có sự kiện.'; return; }
-      el.innerHTML = '<table class="w-full text-left border-collapse"><thead><tr class="border-b border-slate-700 text-slate-400"><th class="py-1">Sự kiện</th><th>Ngày</th><th>Giờ</th><th>Địa điểm</th></tr></thead><tbody>' +
-        events.map(e => {
-          const loc = (!e.location_id || e.location_id === 'null') ? 'Chưa rõ' : e.location_id;
-          return `<tr class="border-b border-slate-800"><td class="py-1 font-medium text-slate-200">${escapeHtml(e.title)}</td><td class="text-slate-300 whitespace-nowrap pr-2">${escapeHtml(formatDayLabel(e.start_at))}</td><td class="whitespace-nowrap pr-2">${escapeHtml(e.start_at.slice(11, 16))}–${escapeHtml(e.end_at.slice(11, 16))}</td><td>${escapeHtml(loc)}</td></tr>`;
-        }).join('') +
-        '</tbody></table>';
+
+      const validDates = events
+        .map(e => new Date(e.start_at))
+        .filter(d => !Number.isNaN(d.getTime()))
+        .sort((a, b) => a - b);
+      const anchor = validDates[0] || new Date('2026-12-07T00:00:00+07:00');
+      const monday = new Date(anchor);
+      const dow = monday.getDay();
+      monday.setDate(monday.getDate() - (dow === 0 ? 6 : dow - 1));
+      monday.setHours(0, 0, 0, 0);
+
+      const dayLabels = ['Th 2', 'Th 3', 'Th 4', 'Th 5', 'Th 6', 'Th 7', 'CN'];
+      const days = Array.from({ length: 7 }, (_, i) => {
+        const d = new Date(monday);
+        d.setDate(monday.getDate() + i);
+        const dd = String(d.getDate()).padStart(2, '0');
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        return { label: dayLabels[i], dayNum: d.getDate(), badge: `${dd}/${mm}`, key: d.toISOString().slice(0, 10) };
+      });
+
+      const slots = [
+        { name: 'Sáng', range: '06:00–11:30' },
+        { name: 'Trưa', range: '11:30–13:30' },
+        { name: 'Chiều', range: '13:30–18:00' },
+        { name: 'Tối', range: '18:00–02:00' },
+      ];
+      const grid = Array.from({ length: 4 }, () => Array.from({ length: 7 }, () => []));
+
+      events.forEach(e => {
+        const d = new Date(e.start_at);
+        if (Number.isNaN(d.getTime())) return;
+        const dIdx = (d.getDay() + 6) % 7;
+        const mins = d.getHours() * 60 + d.getMinutes();
+        let sIdx = 3;
+        if (mins >= 360 && mins < 690) sIdx = 0;
+        else if (mins >= 690 && mins < 810) sIdx = 1;
+        else if (mins >= 810 && mins < 1080) sIdx = 2;
+        grid[sIdx][dIdx].push(e);
+      });
+
+      const headerHtml = `
+        <div class="grid grid-cols-[84px_repeat(7,minmax(78px,1fr))] gap-1.5 mb-2 text-center items-end">
+          <div></div>
+          ${days.map(d => `
+            <div class="flex flex-col items-center gap-0.5">
+              <span class="text-[11px] font-medium text-slate-400">${d.label}</span>
+              <span class="text-base font-bold text-slate-100 leading-tight">${d.dayNum}</span>
+              <span class="px-2 py-0.5 rounded-full bg-lime-600 text-white text-[10px] font-semibold">${d.badge}</span>
+            </div>
+          `).join('')}
+        </div>`;
+
+      const rowsHtml = slots.map((slot, sIdx) => `
+        <div class="grid grid-cols-[84px_repeat(7,minmax(78px,1fr))] gap-1.5 mb-1.5 items-stretch">
+          <div class="flex flex-col justify-center pr-2 text-right">
+            <span class="text-xs font-bold text-slate-200">${slot.name}</span>
+            <span class="text-[10px] text-slate-400">${slot.range}</span>
+          </div>
+          ${days.map((_, dIdx) => {
+            const cellEvents = grid[sIdx][dIdx];
+            const inner = cellEvents.map(e => {
+              const loc = (!e.location_id || e.location_id === 'null') ? '' : e.location_id;
+              const cls = e.event_type === 'work'
+                ? 'cal-work bg-emerald-900/60 border-emerald-500/50 text-emerald-100'
+                : 'cal-study bg-sky-900/60 border-sky-500/50 text-sky-100';
+              return `<div class="rounded-lg border px-1.5 py-1 text-[10px] leading-snug ${cls}">
+                <div class="font-semibold truncate" title="${escapeHtml(e.title)}">${escapeHtml(e.title)}</div>
+                <div class="opacity-90 whitespace-nowrap">${escapeHtml(e.start_at.slice(11, 16))}–${escapeHtml(e.end_at.slice(11, 16))}</div>
+                ${loc ? `<div class="opacity-75 truncate" title="${escapeHtml(loc)}">${escapeHtml(loc)}</div>` : ''}
+              </div>`;
+            }).join('');
+            return `<div class="min-h-[54px] rounded-xl bg-slate-950/50 border border-slate-800 p-1 space-y-1">${inner}</div>`;
+          }).join('')}
+        </div>
+      `).join('');
+
+      el.innerHTML = `<div class="min-w-[650px]">${headerHtml}${rowsHtml}</div>`;
     }
 
     const CONCLUSION_VI = {
@@ -260,13 +373,21 @@
       const factors = data.overload_before?.top_shap_factors || [];
       const ctx = document.getElementById('shapChart');
       if (shapChartInstance) shapChartInstance.destroy();
+      const isLight = document.body.classList.contains('light');
       shapChartInstance = new Chart(ctx, {
         type: 'bar',
         data: {
           labels: factors.map(f => FEATURE_VI[f.feature] || f.feature),
           datasets: [{ label: 'Mức ảnh hưởng', data: factors.map(f => Math.abs(f.shap_value)), backgroundColor: '#38bdf8' }]
         },
-        options: { indexAxis: 'y', plugins: { legend: { display: false } }, scales: { x: { ticks: { color: '#94a3b8' } }, y: { ticks: { color: '#e2e8f0' } } } }
+        options: {
+          indexAxis: 'y',
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { ticks: { color: isLight ? '#64748b' : '#94a3b8' } },
+            y: { ticks: { color: isLight ? '#334155' : '#e2e8f0' } }
+          }
+        }
       });
     }
 
