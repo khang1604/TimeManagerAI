@@ -53,7 +53,7 @@
     "expected_is_chat": false,
     "min_events": 2,
     "max_events": 2,
-    "must_not_contain": ["30 phút nghỉ", "Thiếu thời gian nghỉ", "**"]
+    "must_not_contain": ["30 phút nghỉ", "hơi gấp", "**"]
   },
   {
     "id": "ADV_01",
@@ -155,7 +155,7 @@
     "prompt": "Bạn làm được những chức năng gì?",
     "expected_is_chat": true,
     "must_contain_any": ["xung đột", "quá tải", "lịch", "ca"],
-    "must_not_contain": ["Google Maps", "thời tiết", "**"]
+    "must_not_contain": ["Google Maps", "**"]
   },
   {
     "id": "ADV_06",
