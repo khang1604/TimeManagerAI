@@ -25,3 +25,14 @@ models/*.npz
 .idea/
 .DS_Store
 Thumbs.db
+
+# Docs, reports & local test artifacts (keep source code clean)
+docs/
+*.doc
+*.docx
+*.pdf
+*.ppt
+*.pptx
+*.mp4
+data/local/
+data/processed/prompt_eval_report.json
