@@ -287,6 +287,8 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
             "Mỗi phần tử chỉ gồm các khóa: title, type ('study'|'work'), days (mảng số thứ trong tuần: 2..7, CN=8), "
             "start ('HH:MM' 24h), end ('HH:MM' 24h), diff (1-5 hoặc null), loc (tên địa điểm hoặc null), fixed (true|false). "
             "Quy ước khi thiếu số giờ cụ thể: 'sáng' -> start='07:30', 'chiều' -> start='13:00', 'tối' -> start='18:00' (KHÔNG dùng '00:00' cho buổi sáng). "
+            "Đổi giờ 12h sang 24h chính xác (+12 cho chiều/tối, vd: '5h chiều' -> '17:00', '6h tối' -> '18:00', '9h tối' -> '21:00'). "
+            "Tiêu đề sự kiện gọn sạch (vd: 'Học' hoặc 'Học AI', KHÔNG chứa từ thừa như 'Học từ'). "
             f"Văn bản: {raw}"
         )
         if backend is not None:
@@ -344,6 +346,7 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
         resp.explanation_vi = _clean_chat_reply(
             backend.generate_text(
                 "Bạn là trợ lý TimeManager AI. Dựa vào kết quả phân tích lịch và mức áp lực bên dưới, hãy trả lời trực tiếp câu hỏi tư vấn của sinh viên bằng tiếng Việt tự nhiên, ngắn gọn, rõ ràng. "
+                "Chỉ nêu con số giờ dựa đúng trên lịch đã phân tích, TUYỆT ĐỐI không tự tính sai thời gian nghỉ đêm. "
                 "Không bắt buộc sinh viên phải khai báo địa điểm làm việc mới tư vấn được. Không dùng emoji/icon và không dùng Markdown (** hay ##).",
                 f"Lịch đã phân tích: {ev_summary}.\nCảnh báo hệ thống: {viol_summary}.\nMức áp lực dự báo (XGBoost): {risk_txt}.\nCâu hỏi của sinh viên: {raw}",
                 history=req.history,

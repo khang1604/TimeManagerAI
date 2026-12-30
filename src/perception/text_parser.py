@@ -128,6 +128,11 @@ class RuleFallbackTextBackend:
     _TIME_RANGE_RE = re.compile(
         r"(?P<sh>\d{1,2})(?:[:h](?P<sm>\d{2})|h|\s*rưỡi|\s*giờ)?\s*(?P<s_half>rưỡi)?\s*[-–đếntới]+\s*(?P<eh>\d{1,2})(?:[:h](?P<em>\d{2})|h|\s*rưỡi|\s*giờ)?\s*(?P<e_half>rưỡi)?(?:\s*(?P<ampm>chiều|tối|đêm|sáng))?"
     )
+    _PERIOD_TO_TIME_RE = re.compile(
+        r"(?:từ\s+)?(?P<period>sáng|trưa|chiều|tối)\s*(?:đến|tới|-|–)\s*(?P<eh>\d{1,2})(?:[:h](?P<em>\d{2})|h|\s*rưỡi|\s*giờ)?\s*(?P<e_half>rưỡi)?(?:\s*(?P<ampm>chiều|tối|đêm|sáng))?",
+        re.IGNORECASE,
+    )
+    _PERIOD_START = {"sáng": (7, 30), "trưa": (12, 0), "chiều": (13, 0), "tối": (18, 0)}
 
     def __init__(self, default_date: str = "2026-12-07") -> None:
         self.default_date = default_date
@@ -161,23 +166,38 @@ class RuleFallbackTextBackend:
             sub_parts = re.split(r"\s+(?:rồi|và)\s+", segment)
             for part in sub_parts:
                 match = self._TIME_RANGE_RE.search(part)
-                if not match:
-                    continue
-                sh = int(match.group("sh"))
-                sm = 30 if (match.group("s_half") or "rưỡi" in part[: match.start("eh")]) else int(match.group("sm") or 0)
-                eh = int(match.group("eh"))
-                em = 30 if (match.group("e_half") or "rưỡi" in part[match.start("eh") :]) else int(match.group("em") or 0)
-                ampm = (match.group("ampm") or "").lower()
-                if ampm in ("chiều", "tối") and eh < 12:
-                    eh += 12
-                if sh <= 6 and ampm in ("chiều", "tối"):
-                    sh += 12
-                if eh < sh and eh < 12 and ampm == "chiều":
-                    eh += 12
+                if match:
+                    sh = int(match.group("sh"))
+                    sm = 30 if (match.group("s_half") or "rưỡi" in part[: match.start("eh")]) else int(match.group("sm") or 0)
+                    eh = int(match.group("eh"))
+                    em = 30 if (match.group("e_half") or "rưỡi" in part[match.start("eh") :]) else int(match.group("em") or 0)
+                    ampm = (match.group("ampm") or "").lower()
+                    if ampm in ("chiều", "tối") and eh < 12:
+                        eh += 12
+                    if sh <= 6 and ampm in ("chiều", "tối"):
+                        sh += 12
+                    if eh < sh and eh < 12 and ampm == "chiều":
+                        eh += 12
+                else:
+                    pmatch = self._PERIOD_TO_TIME_RE.search(part)
+                    if not pmatch:
+                        continue
+                    sh, sm = self._PERIOD_START[pmatch.group("period").lower()]
+                    eh = int(pmatch.group("eh"))
+                    em = 30 if (pmatch.group("e_half") or "rưỡi" in part[pmatch.start("eh") : pmatch.end()]) else int(pmatch.group("em") or 0)
+                    ampm = (pmatch.group("ampm") or "").lower()
+                    if ampm in ("chiều", "tối") and eh < 12:
+                        eh += 12
 
-                part_loc_m = re.search(r"(?:tại|ở)\s+([A-Za-z0-9_]+)", part, re.IGNORECASE)
+                clean_part = re.sub(
+                    r"\s*(?:thì\s+)?(?:có\s+nên|nên\s+không|nên\s+ko|ổn\s+không|ổn\s+ko|được\s+không|đc\s+không).*$",
+                    "",
+                    part,
+                    flags=re.IGNORECASE,
+                ).strip()
+                part_loc_m = re.search(r"(?:tại|ở)\s+([A-Za-z0-9_]+)", clean_part, re.IGNORECASE)
                 location_id = part_loc_m.group(1) if part_loc_m else seg_loc
-                lower = part.lower()
+                lower = clean_part.lower()
                 is_work = any(kw in lower for kw in ("làm", "ca ", "shift", "part-time"))
                 event_type = "work" if is_work else "study"
                 difficulty = 5 if ("nặng" in lower or "khó" in lower) else None
@@ -193,7 +213,7 @@ class RuleFallbackTextBackend:
                         {
                             "event_id": f"TXT_{idx:03d}",
                             "student_id": student_id,
-                            "title": part.strip()[:60] or ("Ca làm" if is_work else "Môn học"),
+                            "title": clean_part[:60] or ("Ca làm" if is_work else "Môn học"),
                             "event_type": event_type,
                             "start_at": start_dt.isoformat(),
                             "end_at": end_dt.isoformat(),
@@ -227,6 +247,39 @@ def _strip_code_fences(raw: str) -> str:
 
 _BAD_TZ_RE = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+07:)[^\"]+")
 _CJK_RE = re.compile(r"[\u4E00-\u9FFF]+")
+_TRAILING_PREP_RE = re.compile(r"(?:\s+(?:từ|lúc|đến|tới|ở|tại))+\s*$", re.IGNORECASE)
+_EXPLICIT_END_AMPM_RE = re.compile(
+    r"(?:đến|tới|-|–)\s*(?P<eh>\d{1,2})(?:[:h](?P<em>\d{2})|h|\s*rưỡi|\s*giờ)?\s*(?P<e_half>rưỡi)?\s*(?P<ampm>chiều|tối)",
+    re.IGNORECASE,
+)
+
+
+def _clean_title(raw: Any) -> str:
+    cleaned = _CJK_RE.sub("", str(raw or "")).strip()
+    cleaned = _TRAILING_PREP_RE.sub("", cleaned).strip()
+    return cleaned or "Sự kiện"
+
+
+def _snap_single_explicit_end_time(raw_text: str, events: list[ScheduleEvent]) -> list[ScheduleEvent]:
+    """Correct 4-bit LLM 12h->24h off-by-one glitches (e.g., 'đến 5h chiều' -> 17:00, not 18:00)."""
+    if len(events) != 1:
+        return events
+    body = raw_text.rsplit("Văn bản:", 1)[-1]
+    matches = list(_EXPLICIT_END_AMPM_RE.finditer(body))
+    if len(matches) != 1:
+        return events
+    m = matches[0]
+    eh = int(m.group("eh"))
+    if eh < 12:
+        eh += 12
+    em = 30 if (m.group("e_half") or "rưỡi" in m.group(0).lower()) else int(m.group("em") or 0)
+    ev = events[0]
+    target_end = ev.start_at.replace(hour=eh % 24, minute=em)
+    if target_end <= ev.start_at:
+        target_end += timedelta(days=1)
+    if ev.end_at != target_end:
+        return [ev.model_copy(update={"end_at": target_end})]
+    return events
 
 
 def _sanitize_extracted_item(
@@ -238,8 +291,7 @@ def _sanitize_extracted_item(
     fixed = dict(item)
     fixed.setdefault("student_id", default_student_id)
     fixed.setdefault("event_type", default_event_type)
-    raw_title = _CJK_RE.sub("", str(fixed.get("title") or "Sự kiện")).strip()
-    fixed["title"] = raw_title or "Sự kiện"
+    fixed["title"] = _clean_title(fixed.get("title"))
     loc_val = fixed.get("location_id")
     if isinstance(loc_val, str):
         loc_val = _CJK_RE.sub("", loc_val).strip()
@@ -337,4 +389,4 @@ def parse_schedule_text(
             events.append(ScheduleEvent.model_validate(cleaned))
         except ValidationError as exc:
             raise ValueError(f"Invalid extracted schedule event: {exc}") from exc
-    return events
+    return _snap_single_explicit_end_time(text, events)

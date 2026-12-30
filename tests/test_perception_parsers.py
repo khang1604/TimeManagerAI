@@ -205,3 +205,39 @@ def test_qwen_text_backend_loads_lora_when_present_and_falls_back(tmp_path: Path
     backend_lora._ensure_loaded()
     assert backend_lora._model is lora_model
     assert peft_calls == [(base_model, str(adapter_dir))]
+
+
+def test_repair_5h_chieu_and_trailing_preposition_title() -> None:
+    """Repair 4-bit LLM off-by-one '5h chiều' -> 17:00 and strip trailing 'từ' from title, plus offline fallback."""
+
+    class _Glitch5hBackend:
+        def generate_json(self, prompt: str) -> str:
+            return json.dumps(
+                [
+                    {
+                        "title": "Học từ",
+                        "type": "study",
+                        "days": [4],
+                        "start": "07:30",
+                        "end": "18:00",
+                        "loc": "trường HUTECH quận 9",
+                        "fixed": True,
+                    }
+                ],
+                ensure_ascii=False,
+            )
+
+    raw = "Thứ 4 tôi học từ sáng đến 5h chiều ở trường HUTECH quận 9 thì có nên làm ca tối ko"
+    prompt = f"Trích xuất JSON.\nVăn bản: {raw}"
+
+    llm_events = parse_schedule_text(prompt, backend=_Glitch5hBackend())
+    assert len(llm_events) == 1
+    assert llm_events[0].title == "Học"
+    assert llm_events[0].start_at.strftime("%H:%M") == "07:30"
+    assert llm_events[0].end_at.strftime("%H:%M") == "17:00"
+
+    offline_events = parse_schedule_text(raw, backend=None)
+    assert len(offline_events) == 1
+    assert offline_events[0].event_type == "study"
+    assert offline_events[0].start_at.strftime("%H:%M") == "07:30"
+    assert offline_events[0].end_at.strftime("%H:%M") == "17:00"
