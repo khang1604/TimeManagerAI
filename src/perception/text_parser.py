@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Protocol
 
 from pydantic import ValidationError
@@ -26,9 +28,16 @@ class TextLLMBackend(Protocol):
 class QwenTextBackend:
     """Lazy-loaded HuggingFace backend for Qwen/Qwen3-4B-Instruct-2507 (non-thinking)."""
 
-    def __init__(self, model_id: str = DEFAULT_MODEL_ID, load_in_4bit: bool = True) -> None:
+    def __init__(
+        self,
+        model_id: str = DEFAULT_MODEL_ID,
+        load_in_4bit: bool = True,
+        lora_path: str | Path | None = None,
+    ) -> None:
         self.model_id = model_id
         self.load_in_4bit = load_in_4bit
+        raw_lora_path = lora_path if lora_path is not None else os.getenv("TIMEMANAGER_LORA_PATH", "models/qwen3_4b_timemanager_lora_best")
+        self.lora_path = Path(raw_lora_path) if raw_lora_path else None
         self._model: Any = None
         self._tokenizer: Any = None
 
@@ -45,7 +54,15 @@ class QwenTextBackend:
                 load_in_4bit=True,
                 bnb_4bit_compute_dtype=torch.float16,
             )
-        self._model = AutoModelForCausalLM.from_pretrained(self.model_id, **kwargs)
+        model = AutoModelForCausalLM.from_pretrained(self.model_id, **kwargs)
+        if self.lora_path and (self.lora_path / "adapter_config.json").exists():
+            try:
+                from peft import PeftModel
+
+                model = PeftModel.from_pretrained(model, str(self.lora_path))
+            except ImportError:
+                pass
+        self._model = model
 
     def generate_json(self, prompt: str) -> str:
         """Run non-thinking inference and return assistant text."""

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
-from src.perception.text_parser import parse_schedule_text
+from src.perception.text_parser import QwenTextBackend, parse_schedule_text
 from src.perception.vision_parser import OcrQwenAdapter
 
 
@@ -151,3 +153,55 @@ def test_parse_compact_ai_days_format() -> None:
     assert len(events) == 6
     assert events[0].difficulty == 5
     assert events[-1].end_at.day == 13
+
+
+def test_qwen_text_backend_loads_lora_when_present_and_falls_back(tmp_path: Path, monkeypatch) -> None:
+    """QwenTextBackend wraps the base model with PeftModel if adapter_config.json exists."""
+    base_model = object()
+    lora_model = object()
+    peft_calls: list[tuple[object, str]] = []
+
+    class _FakeAutoTokenizer:
+        @staticmethod
+        def from_pretrained(model_id: str) -> str:
+            return f"tok:{model_id}"
+
+    class _FakeAutoModel:
+        @staticmethod
+        def from_pretrained(model_id: str, **kwargs) -> object:
+            return base_model
+
+    class _FakePeftModel:
+        @staticmethod
+        def from_pretrained(model: object, adapter_path: str) -> object:
+            peft_calls.append((model, adapter_path))
+            return lora_model
+
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(float16="fp16"))
+    monkeypatch.setitem(
+        sys.modules,
+        "transformers",
+        SimpleNamespace(
+            AutoModelForCausalLM=_FakeAutoModel,
+            AutoTokenizer=_FakeAutoTokenizer,
+            BitsAndBytesConfig=lambda **kwargs: kwargs,
+        ),
+    )
+    monkeypatch.setitem(sys.modules, "peft", SimpleNamespace(PeftModel=_FakePeftModel))
+
+    # Case 1: missing adapter_config.json -> base model fallback
+    missing_dir = tmp_path / "missing_lora"
+    backend_base = QwenTextBackend(load_in_4bit=False, lora_path=missing_dir)
+    backend_base._ensure_loaded()
+    assert backend_base._model is base_model
+    assert peft_calls == []
+
+    # Case 2: adapter_config.json exists -> PeftModel wraps base_model
+    adapter_dir = tmp_path / "lora_best"
+    adapter_dir.mkdir()
+    (adapter_dir / "adapter_config.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("TIMEMANAGER_LORA_PATH", str(adapter_dir))
+    backend_lora = QwenTextBackend(load_in_4bit=False)
+    backend_lora._ensure_loaded()
+    assert backend_lora._model is lora_model
+    assert peft_calls == [(base_model, str(adapter_dir))]
