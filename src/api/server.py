@@ -90,7 +90,7 @@ def _build_dynamic_candidates(
     min_gap_sec = ((travel_minutes or 0.0) + 45.0) * 60.0
     conflicting_ids: set[str] = set()
     for e in events:
-        if e.event_type != "work" or e.start_at.hour >= 17:
+        if e.event_type != "work":
             continue
         for other in events:
             if other.event_id == e.event_id or other.start_at.date() != e.start_at.date():
@@ -120,7 +120,7 @@ def _build_dynamic_candidates(
     if include_alt:
         dur = max(timedelta(hours=2), target_work.end_at - target_work.start_at)
         for idx, (hh, mm, sid) in enumerate(
-            [(13, 0, "WORK_1300"), (14, 0, "WORK_1400"), (18, 0, "WORK_1800")], start=2
+            [(8, 0, "WORK_0800"), (13, 0, "WORK_1300"), (14, 0, "WORK_1400"), (18, 0, "WORK_1800")], start=2
         ):
             st = day_base.replace(hour=hh, minute=mm)
             en = st + dur
@@ -192,6 +192,7 @@ def _serialize_response(parsed: list[ScheduleEvent], resp: Any) -> dict[str, Any
         "student_id": resp.student_id,
         "before_events": [e.model_dump(mode="json") for e in parsed],
         "proposed_events": [e.model_dump(mode="json") for e in resp.proposed_events],
+        "has_unresolved_conflict": bool(getattr(resp, "has_unresolved_conflict", False)),
         "violations": [v.model_dump(mode="json") for v in resp.violations],
         "solver_result": resp.solver_result.model_dump(mode="json") if resp.solver_result else None,
         "overload_before": resp.overload_before.model_dump(mode="json") if resp.overload_before else None,

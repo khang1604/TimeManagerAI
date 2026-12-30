@@ -104,3 +104,11 @@ def test_tc09_missing_travel_time_requests_clarification() -> None:
     _, preds = run_forward_chaining([s, w], travel_lookup={})
     assert "MissingTravelTimeClarification" in preds
     assert "TravelConflict" not in preds
+
+
+def test_tc10_fixed_study_overlap_requires_timetable_check() -> None:
+    """TC10: Two overlapping fixed study classes emit TimetableCheckRequired."""
+    s1 = _ev("S1", "study", 7, 30, 11, 30, diff=4, loc="Hutech")
+    s2 = _ev("S2", "study", 8, 0, 11, 0, diff=4, loc="E1-08.16")
+    _, preds = run_forward_chaining([s1, s2], travel_lookup={})
+    assert {"HardConflict", "TimetableCheckRequired"}.issubset(preds)

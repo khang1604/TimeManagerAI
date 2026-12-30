@@ -63,6 +63,7 @@ class AgentResponse:
     proposed_events: list[ScheduleEvent]
     explanation_vi: str
     requires_confirmation: bool = True
+    has_unresolved_conflict: bool = False
 
 
 class TimeManagerController:
@@ -128,7 +129,8 @@ class TimeManagerController:
         proposed_events = list(events)
         overload_after = overload_before
 
-        if available_shifts:
+        has_fixed_overlap = "TimetableCheckRequired" in predicates
+        if available_shifts and not has_fixed_overlap:
             solver_result = solve_personal_cpsat(
                 fixed_events=fixed_events,
                 candidates=available_shifts,
@@ -136,7 +138,7 @@ class TimeManagerController:
                 student_id=student_id,
                 travel_lookup=self.travel_lookup,
             )
-            if solver_result.status in ("OPTIMAL", "FEASIBLE"):
+            if solver_result.status in ("OPTIMAL", "FEASIBLE") and solver_result.hard_conflicts == 0:
                 chosen_map = {s.shift_id: s for s in available_shifts}
                 proposed_events = list(fixed_events) + [
                     chosen_map[sid].to_schedule_event(student_id, status="draft")
@@ -144,6 +146,16 @@ class TimeManagerController:
                     if sid in chosen_map
                 ]
                 overload_after = self._predict_overload(student_id, proposed_events, week=week)
+
+        _, proposed_edges = build_conflict_graph(proposed_events, travel_lookup=self.travel_lookup)
+        has_remaining_overlap = any(edge.reason == "time_overlap" for edge in proposed_edges)
+        solver_infeasible = solver_result is not None and (
+            solver_result.status not in ("OPTIMAL", "FEASIBLE") or solver_result.hard_conflicts > 0
+        )
+        has_unresolved_conflict = has_fixed_overlap or has_remaining_overlap or solver_infeasible
+        if has_unresolved_conflict:
+            proposed_events = []
+            overload_after = None
 
         explanation = self._format_vietnamese_explanation(
             student_id=student_id,
@@ -153,6 +165,7 @@ class TimeManagerController:
             proposed_events=proposed_events,
             overload_before=overload_before,
             overload_after=overload_after,
+            has_unresolved_conflict=has_unresolved_conflict,
         )
         return AgentResponse(
             student_id=student_id,
@@ -163,7 +176,8 @@ class TimeManagerController:
             overload_after=overload_after,
             proposed_events=proposed_events,
             explanation_vi=explanation,
-            requires_confirmation=True,
+            requires_confirmation=not has_unresolved_conflict,
+            has_unresolved_conflict=has_unresolved_conflict,
         )
 
     def confirm_and_save(self, response: AgentResponse) -> int:
@@ -182,8 +196,11 @@ class TimeManagerController:
         proposed_events: list[ScheduleEvent],
         overload_before: OverloadPrediction | None,
         overload_after: OverloadPrediction | None,
+        has_unresolved_conflict: bool = False,
     ) -> str:
         lines: list[str] = []
+        if "TimetableCheckRequired" in predicates:
+            lines.append("Phát hiện hai buổi học cố định bị trùng giờ nhau nên hệ thống không thể tự đổi lịch. Bạn vui lòng kiểm tra lại thời khóa biểu và sửa lại đúng ngày hoặc khung giờ.")
         if "MissingTravelTimeClarification" in predicates:
             lines.append("Bạn vui lòng cung cấp thời gian di chuyển giữa hai địa điểm, ví dụ 'di chuyển 25 phút' hoặc điền vào ô Thời gian di chuyển, để mình kiểm tra chính xác hơn.")
         elif "MissingLocationClarification" in predicates:
@@ -192,17 +209,20 @@ class TimeManagerController:
             shown: list[RuleViolation] = []
             seen_msgs: set[str] = set()
             for v in violations:
-                if v.conclusion not in ("RequireRescheduling", "MissingTravelTimeClarification", "MissingLocationClarification") and v.message not in seen_msgs:
+                if v.conclusion not in ("RequireRescheduling", "MissingTravelTimeClarification", "MissingLocationClarification", "TimetableCheckRequired") and v.message not in seen_msgs:
                     seen_msgs.add(v.message)
                     shown.append(v)
             if shown:
                 lines.append("Mình phát hiện vài điểm cần lưu ý trong lịch của bạn:")
                 for v in shown[:4]:
                     lines.append(f"- {v.message}")
-        else:
+        elif not has_unresolved_conflict:
             lines.append("Lịch của bạn hiện khá ổn, không bị trùng giờ hay thiếu thời gian nghỉ.")
 
-        if solver_result is not None:
+        if has_unresolved_conflict:
+            if "TimetableCheckRequired" not in predicates:
+                lines.append("Hiện chưa thể xếp lịch đề xuất hợp lệ mà không bị trùng giờ. Bạn vui lòng kiểm tra lại thời khóa biểu hoặc chọn khung giờ khác.")
+        elif solver_result is not None:
             if solver_result.status in ("OPTIMAL", "FEASIBLE") and solver_result.selected_shift_ids:
                 chosen_by_id = {ev.event_id: ev for ev in proposed_events}
                 shift_text = ", ".join(
@@ -227,7 +247,8 @@ class TimeManagerController:
             a_lbl = RISK_LABELS[overload_after.risk_level]
             lines.append(f"Sau khi điều chỉnh theo gợi ý, mức độ áp lực giảm còn: {a_lbl}.")
 
-        lines.append("Bạn có muốn lưu lịch này không?")
+        if not has_unresolved_conflict:
+            lines.append("Bạn có muốn lưu lịch này không?")
         base_text = "\n".join(lines)
         if self.nlg_backend is not None and hasattr(self.nlg_backend, "generate_text"):
             try:

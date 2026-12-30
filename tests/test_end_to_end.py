@@ -119,3 +119,22 @@ def test_missing_travel_time_requests_user_input_and_followup_works(tmp_path: Pa
     assert "MissingTravelTimeClarification" not in followup_conclusions
     assert "30 phút" in res_followup["explanation_vi"]
     assert "WORK_ORIG" not in res_followup["explanation_vi"]
+
+
+def test_fixed_study_overlap_blocks_proposal_and_warns_timetable_check() -> None:
+    """Overlapping fixed study classes do not produce a broken proposal and warn user to check timetable."""
+    from src.api.server import AnalyzeTextRequest, analyze_text
+
+    res = analyze_text(
+        AnalyzeTextRequest(
+            text="Thứ 2 học AI 07:30-11:30 tại Hutech, Thứ 2 học Bảo mật 08:00-11:00 tại E1",
+            use_gpu=False,
+            client_today="2026-12-30",
+        )
+    )
+    conclusions = {v["conclusion"] for v in res["violations"]}
+    assert "TimetableCheckRequired" in conclusions
+    assert res["has_unresolved_conflict"] is True
+    assert res["proposed_events"] == []
+    assert "kiểm tra lại thời khóa biểu" in res["explanation_vi"].lower()
+    assert "Bạn có muốn lưu lịch này không?" not in res["explanation_vi"]

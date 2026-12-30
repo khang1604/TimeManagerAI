@@ -61,5 +61,12 @@
     "conclusion": "MissingTravelTimeClarification",
     "severity": "INFO",
     "description": "Vui lòng cung cấp thời gian di chuyển giữa hai địa điểm để kiểm tra chính xác."
+  },
+  {
+    "rule_id": "R09",
+    "premises": ["FixedScheduleOverlap"],
+    "conclusion": "TimetableCheckRequired",
+    "severity": "CRITICAL",
+    "description": "Hai buổi học cố định đang bị trùng giờ nên không thể tự đổi lịch. Vui lòng kiểm tra lại thời khóa biểu và chỉnh lại đúng ngày giờ."
   }
 ]

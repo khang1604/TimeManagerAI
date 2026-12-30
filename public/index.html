@@ -305,6 +305,7 @@
 
     let lastBefore = [];
     let lastProposed = [];
+    let lastUnresolvedConflict = false;
     let activeCalTab = 'proposed';
     let activeCalView = 'week';
     let calCursorDate = new Date();
@@ -377,6 +378,14 @@
         before: lastBefore,
         saved: getSavedSchedule(),
       };
+      if (activeCalTab === 'proposed' && lastUnresolvedConflict) {
+        document.getElementById('calendarView').innerHTML = `
+          <div class="tm-warn-item rounded-xl p-4 text-xs leading-relaxed">
+            <p class="font-semibold mb-1" style="color:var(--warn-title)">Không thể đề xuất lịch hợp lệ</p>
+            <p>Phát hiện lịch cố định bị trùng giờ nên hệ thống không thể tự sắp xếp lại. Vui lòng xem tab Lịch hiện tại và kiểm tra lại thời khóa biểu.</p>
+          </div>`;
+        return;
+      }
       const items = dataMap[activeCalTab] || [];
       if (activeCalView === 'month') {
         renderMonthCalendar('calendarView', items);
@@ -657,6 +666,7 @@
       RequireRescheduling: 'Cần sắp xếp lại lịch',
       MissingLocationClarification: 'Thiếu địa điểm',
       MissingTravelTimeClarification: 'Thiếu thời gian di chuyển',
+      TimetableCheckRequired: 'Kiểm tra lại thời khóa biểu',
     };
     const FEATURE_VI = {
       study_hours_week: 'Tổng giờ học',
@@ -687,13 +697,22 @@
       if (data.is_chat) return;
       lastBefore = data.before_events || [];
       lastProposed = data.proposed_events || [];
-      if (lastProposed.length) {
-        const firstDt = new Date(lastProposed[0].start_at);
+      lastUnresolvedConflict = Boolean(data.has_unresolved_conflict);
+      if (lastUnresolvedConflict) {
+        activeCalTab = 'before';
+        syncSegButtons('.cal-tab', 'calTab', 'before');
+      } else if (lastProposed.length) {
+        activeCalTab = 'proposed';
+        syncSegButtons('.cal-tab', 'calTab', 'proposed');
+      }
+      const focusEvents = lastUnresolvedConflict ? lastBefore : lastProposed;
+      if (focusEvents.length) {
+        const firstDt = new Date(focusEvents[0].start_at);
         if (!Number.isNaN(firstDt.getTime())) {
           const curMon = getMondayOf(calCursorDate);
           const curSun = new Date(curMon);
           curSun.setDate(curMon.getDate() + 6);
-          const anyInView = lastProposed.some(e => {
+          const anyInView = focusEvents.some(e => {
             const dt = new Date(e.start_at);
             if (Number.isNaN(dt.getTime())) return false;
             return activeCalView === 'month'
@@ -706,8 +725,8 @@
         }
       }
       renderActiveCalendar();
-      confirmBtn.disabled = lastProposed.length === 0;
-      confirmMsg.textContent = '';
+      confirmBtn.disabled = lastUnresolvedConflict || lastProposed.length === 0;
+      confirmMsg.textContent = lastUnresolvedConflict ? 'Cần sửa trùng lịch cố định' : '';
 
       const vEl = document.getElementById('violationsList');
       const filteredV = (data.violations || []).filter(v => v.conclusion !== 'RequireRescheduling');

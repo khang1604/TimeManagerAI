@@ -64,9 +64,20 @@ def extract_initial_facts(
                     Fact(
                         predicate="TimeOverlap",
                         involved_events=(ev_a.event_id, ev_b.event_id),
-                        detail=f"'{ev_a.title}' trùng giờ với '{ev_b.title}'.",
+                        detail=f"'{ev_a.title}' trùng giờ với '{ev_b.title}'",
                     )
                 )
+                both_fixed = (ev_a.is_fixed or ev_a.event_type == "study") and (
+                    ev_b.is_fixed or ev_b.event_type == "study"
+                )
+                if both_fixed:
+                    facts.append(
+                        Fact(
+                            predicate="FixedScheduleOverlap",
+                            involved_events=(ev_a.event_id, ev_b.event_id),
+                            detail=f"'{ev_a.title}' và '{ev_b.title}' cùng là lịch cố định",
+                        )
+                    )
                 continue
 
             gap_min = (ev_b.start_at - ev_a.end_at).total_seconds() / 60.0
