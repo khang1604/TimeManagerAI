@@ -206,11 +206,11 @@ def health() -> dict[str, Any]:
 
 
 def _clean_chat_reply(text: str) -> str:
-    """Strip markdown markers, emojis, and stray CJK noise from LLM replies."""
+    """Strip markdown markers, emojis, and stray non-Vietnamese script noise from LLM replies."""
     import re
 
     cleaned = text.replace("**", "").replace("##", "")
-    cleaned = re.sub(r"[\U0001F300-\U0001FAFF\u2600-\u27BF\u4E00-\u9FFF]", "", cleaned)
+    cleaned = re.sub(r"[\U0001F300-\U0001FAFF\u2600-\u27BF\u4E00-\u9FFF\u0E00-\u0E7F\u3040-\u30FF\uAC00-\uD7AF]", "", cleaned)
     return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
 
 

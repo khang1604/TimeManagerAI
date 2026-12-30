@@ -68,8 +68,8 @@
           </label>
           <div class="inline-flex items-center gap-1.5 bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-700 text-slate-200">
             <label for="travelMinutesInput" class="text-xs text-slate-300 whitespace-nowrap">Thời gian di chuyển</label>
-            <input id="travelMinutesInput" type="number" min="0" max="240" step="5" placeholder="Nhập phút"
-              class="w-20 rounded bg-slate-900 border border-slate-700 px-2 py-0.5 text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500" />
+            <input id="travelMinutesInput" type="number" min="0" max="240" step="5" placeholder="Số phút"
+              class="w-24 rounded bg-slate-900 border border-slate-700 px-2 py-0.5 text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500" />
             <span class="text-xs text-slate-400">phút</span>
           </div>
         </div>
@@ -318,7 +318,7 @@
 
     function escapeHtml(str) {
       return String(str ?? '')
-        .replace(/[\u4E00-\u9FFF]/g, '')
+        .replace(/[\u4E00-\u9FFF\u0E00-\u0E7F\u3040-\u30FF\uAC00-\uD7AF]/g, '')
         .replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
     }
 
