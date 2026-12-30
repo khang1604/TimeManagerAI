@@ -93,7 +93,7 @@ def generate_samples(seed: int = 42) -> list[dict[str, Any]]:
     for i in range(110):
         base_p = oos_prompts[i % len(oos_prompts)]
         variant = f"{base_p}" if i < 11 else f"Cho mình hỏi: {base_p.lower()}"
-        samples.append(_make_sample(f"oos_{i % 11}", "OUT_OF_SCOPE_TRAP", SYSTEM_CHAT, variant, oos_reply))
+        samples.append(_make_sample(f"oos_{i % 30}", "OUT_OF_SCOPE_TRAP", SYSTEM_CHAT, variant, oos_reply))
 
     # 3. MISSING_INFO (110 samples)
     miss_prompts = [
@@ -105,7 +105,7 @@ def generate_samples(seed: int = 42) -> list[dict[str, Any]]:
     ]
     for i in range(110):
         u, a = miss_prompts[i % len(miss_prompts)]
-        samples.append(_make_sample(f"miss_{i % 5}", "MISSING_INFO", SYSTEM_CHAT, u if i < 5 else f"{u}.", a))
+        samples.append(_make_sample(f"miss_{i % 25}", "MISSING_INFO", SYSTEM_CHAT, u if i < 5 else f"{u}.", a))
 
     # 4. ADVISORY_GROUNDED (110 samples)
     adv_cases = [
@@ -124,22 +124,32 @@ def generate_samples(seed: int = 42) -> list[dict[str, Any]]:
     ]
     for i in range(110):
         u, a = adv_cases[i % len(adv_cases)]
-        samples.append(_make_sample(f"adv_{i % 3}", "ADVISORY_GROUNDED", SYSTEM_CHAT, u, a))
+        samples.append(_make_sample(f"adv_{i % 25}", "ADVISORY_GROUNDED", SYSTEM_CHAT, u, a))
 
     rng.shuffle(samples)
     return samples
 
 
 def split_and_save(samples: list[dict[str, Any]]) -> dict[str, Any]:
-    """Group split by group_id (70% train / 15% val / 15% test) with zero leakage."""
-    groups = sorted({s["group_id"] for s in samples})
+    """Stratified group split (70% train / 15% val / 15% test) with zero group leakage."""
     rng = random.Random(42)
-    rng.shuffle(groups)
-    n_train = int(0.70 * len(groups))
-    n_val = int(0.15 * len(groups))
-    train_g = set(groups[:n_train])
-    val_g = set(groups[n_train : n_train + n_val])
-    test_g = set(groups[n_train + n_val :])
+    train_g: set[str] = set()
+    val_g: set[str] = set()
+    test_g: set[str] = set()
+
+    by_cat: dict[str, list[str]] = {}
+    for s in samples:
+        by_cat.setdefault(s["category"], [])
+        if s["group_id"] not in by_cat[s["category"]]:
+            by_cat[s["category"]].append(s["group_id"])
+
+    for _, groups in sorted(by_cat.items()):
+        rng.shuffle(groups)
+        n_tr = round(0.70 * len(groups))
+        n_va = round(0.15 * len(groups))
+        train_g.update(groups[:n_tr])
+        val_g.update(groups[n_tr : n_tr + n_va])
+        test_g.update(groups[n_tr + n_va :])
 
     splits = {"train": [], "val": [], "test": []}
     for s in samples:
