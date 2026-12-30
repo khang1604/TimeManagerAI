@@ -22,10 +22,9 @@
 - `src/api/` & `api/`: Backend FastAPI phục vụ API phân tích lịch, tối ưu và lưu trữ.
 - `src/database/`: Kết nối và thao tác cơ sở dữ liệu lịch đã lưu.
 - `public/`: Giao diện web (lịch tuần dạng lưới thời gian, hỗ trợ Light/Dark mode, tải tệp ảnh/lịch, chat tương tác và biểu đồ SHAP), cấu hình deploy trên Vercel (`vercel.json`).
-- `scripts/`: Các script tiền xử lý dữ liệu và tạo tập benchmark/SFT (`preprocess_data.py`, `generate_dataset.py`, `build_sft_dataset.py`, `generate_multimodal_cases.py`).
 - `tests/`: Bộ kiểm thử tự động (`pytest`).
 
-> Lưu ý: Bộ dữ liệu (`data/`), notebook Colab (`notebooks/`) và tài liệu báo cáo (`docs/`) được quản lý riêng ngoài Git để giữ repository mã nguồn gọn nhẹ.
+> Lưu ý: Bộ dữ liệu (`data/`), notebook Colab (`notebooks/`), script thực nghiệm (`experiments/`, `scripts/`) và tài liệu báo cáo (`docs/`) được quản lý riêng ngoài Git để giữ repository mã nguồn gọn nhẹ.
 
 ## Cài đặt & Chạy kiểm thử (Local)
 
