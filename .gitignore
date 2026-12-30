@@ -27,6 +27,7 @@ models/*.npz
 Thumbs.db
 
 # Docs, reports & local test artifacts (keep source code clean)
+AGENTS.md
 docs/
 notebooks/
 data/
