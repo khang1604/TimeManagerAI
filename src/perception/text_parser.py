@@ -217,9 +217,13 @@ class RuleFallbackTextBackend:
         idx = 0
         for segment in re.split(r",(?![^()]*\))|[;\n]+", prompt):
             target_dates = self._detect_target_dates(segment, base_day)
-            loc_match = re.search(r"(?:tại|ở)\s+([A-Za-z0-9_]+)", segment, re.IGNORECASE)
-            seg_loc = loc_match.group(1) if loc_match else None
-            sub_parts = re.split(r"\s+(?:rồi|và)\s+", segment)
+            loc_match = re.search(
+                r"(?:tại|ở)\s+([^\n,;]+?)(?=\s+(?:từ|lúc|rồi|và|xong|thì|có\s+nên|\d{1,2}[:h])|$)",
+                segment,
+                re.IGNORECASE,
+            )
+            seg_loc = loc_match.group(1).strip(" .") if loc_match else None
+            sub_parts = re.split(r"\s+(?:rồi|và|xong)\s+", segment)
             for part in sub_parts:
                 match = self._TIME_RANGE_RE.search(part)
                 if match:
@@ -251,12 +255,32 @@ class RuleFallbackTextBackend:
                     part,
                     flags=re.IGNORECASE,
                 ).strip()
-                part_loc_m = re.search(r"(?:tại|ở)\s+([A-Za-z0-9_]+)", clean_part, re.IGNORECASE)
-                location_id = part_loc_m.group(1) if part_loc_m else seg_loc
+                part_loc_m = re.search(
+                    r"(?:tại|ở)\s+([^\n,;]+?)(?=\s+(?:từ|lúc|rồi|và|xong|thì|có\s+nên|\d{1,2}[:h])|$)",
+                    clean_part,
+                    re.IGNORECASE,
+                )
+                location_id = part_loc_m.group(1).strip(" .") if part_loc_m else seg_loc
                 lower = clean_part.lower()
                 is_work = any(kw in lower for kw in ("làm", "ca ", "shift", "part-time"))
                 event_type = "work" if is_work else "study"
                 difficulty = 5 if ("nặng" in lower or "khó" in lower) else None
+
+                title_txt = clean_part
+                title_txt = re.sub(
+                    r"^(?:SV\d{3,}\s*:?\s*)?(?:cùng\s+)?(?:(?:thứ\s*[2-7]|chủ\s*nhật|cn|hôm\s+nay|ngày\s+mai|ngày\s+mốt)(?:\s+tuần\s+(?:này|sau))?\s*)?(?:tôi|mình|em)?\s*",
+                    "",
+                    title_txt,
+                    flags=re.IGNORECASE,
+                )
+                title_txt = self._TIME_RANGE_RE.sub("", title_txt)
+                title_txt = self._PERIOD_TO_TIME_RE.sub("", title_txt)
+                title_txt = re.sub(r"(?:tại|ở)\s+[^\n,;]+$", "", title_txt, flags=re.IGNORECASE)
+                title_txt = re.sub(r"\b(?:từ|lúc|đến|tới)\b\s*$", "", title_txt, flags=re.IGNORECASE)
+                title_txt = re.sub(r"\s{2,}", " ", title_txt).strip(" ,.-:")
+                if title_txt:
+                    title_txt = title_txt[0].upper() + title_txt[1:]
+                fallback_title = title_txt[:60] or ("Ca làm" if is_work else "Môn học")
 
                 for day_dt in target_dates:
                     idx += 1
@@ -268,7 +292,7 @@ class RuleFallbackTextBackend:
                         {
                             "event_id": f"TXT_{idx:03d}",
                             "student_id": student_id,
-                            "title": clean_part[:60] or ("Ca làm" if is_work else "Môn học"),
+                            "title": fallback_title,
                             "event_type": event_type,
                             "start_at": start_dt.isoformat(),
                             "end_at": end_dt.isoformat(),
@@ -316,25 +340,40 @@ def _clean_title(raw: Any) -> str:
 
 
 def _snap_single_explicit_end_time(raw_text: str, events: list[ScheduleEvent]) -> list[ScheduleEvent]:
-    """Correct 4-bit LLM 12h->24h off-by-one glitches (e.g., 'đến 5h chiều' -> 17:00, not 18:00)."""
-    if len(events) != 1:
+    """Correct 4-bit LLM 12h->24h off-by-one and dropped ':30' ('rưỡi') end-time glitches."""
+    if not events:
         return events
     body = raw_text.rsplit("Văn bản:", 1)[-1]
     matches = list(_EXPLICIT_END_AMPM_RE.finditer(body))
-    if len(matches) != 1:
+    if not matches:
         return events
-    m = matches[0]
-    eh = int(m.group("eh"))
-    if eh < 12:
-        eh += 12
-    em = 30 if (m.group("e_half") or "rưỡi" in m.group(0).lower()) else int(m.group("em") or 0)
-    ev = events[0]
-    target_end = ev.start_at.replace(hour=eh % 24, minute=em)
-    if target_end <= ev.start_at:
-        target_end += timedelta(days=1)
-    if ev.end_at != target_end:
-        return [ev.model_copy(update={"end_at": target_end})]
-    return events
+    updated = list(events)
+    if len(updated) == 1 and len(matches) == 1:
+        m = matches[0]
+        eh = int(m.group("eh"))
+        if eh < 12:
+            eh += 12
+        em = 30 if (m.group("e_half") or "rưỡi" in m.group(0).lower()) else int(m.group("em") or 0)
+        ev = updated[0]
+        target_end = ev.start_at.replace(hour=eh % 24, minute=em)
+        if target_end <= ev.start_at:
+            target_end += timedelta(days=1)
+        if ev.end_at != target_end:
+            updated[0] = ev.model_copy(update={"end_at": target_end})
+        return updated
+    # Multi-event guard: repair dropped ':30' on explicit '<h> rưỡi chiều/tối'
+    for m in matches:
+        if not (m.group("e_half") or "rưỡi" in m.group(0).lower()):
+            continue
+        eh = int(m.group("eh"))
+        if eh < 12:
+            eh += 12
+        for idx in range(len(updated) - 1, -1, -1):
+            ev = updated[idx]
+            if ev.end_at.hour == eh % 24 and ev.end_at.minute == 0:
+                updated[idx] = ev.model_copy(update={"end_at": ev.end_at.replace(minute=30)})
+                break
+    return updated
 
 
 def _sanitize_extracted_item(
@@ -427,13 +466,15 @@ def _align_explicit_relative_dates(
     raw_text: str,
     events: list[ScheduleEvent],
     reference_date: date,
+    base_date: str | None = None,
 ) -> list[ScheduleEvent]:
-    """Deterministically anchor dates when text specifies a single date cue ('hôm nay', 'ngày mai', 'ngày mốt', or DD/MM)."""
+    """Deterministically anchor dates when text specifies a single date or single weekday cue."""
     if not events:
         return events
     body = raw_text.rsplit("Văn bản:", 1)[-1].lower()
-    if re.search(r"thứ\s*[2-7]|chủ\s*nhật|\bcn\b", body):
-        return events
+    base_day = date.fromisoformat(base_date) if base_date else current_week_monday(reference_date)
+    week_shift = 7 if "tuần sau" in body else 0
+
     cues: list[date] = []
     for m in re.finditer(r"(?:ngày\s*)?(\d{1,2})/(\d{1,2})(?:/(\d{4}))?", body):
         try:
@@ -446,6 +487,11 @@ def _align_explicit_relative_dates(
         cues.append(reference_date + timedelta(days=1))
     if "hôm nay" in body:
         cues.append(reference_date)
+    for m in re.finditer(r"thứ\s*([2-7])", body):
+        cues.append(base_day + timedelta(days=(int(m.group(1)) - 2) + week_shift))
+    if "chủ nhật" in body or re.search(r"\bcn\b", body):
+        cues.append(base_day + timedelta(days=6 + week_shift))
+
     if len(set(cues)) != 1:
         return events
     target_date = cues[0]
@@ -493,4 +539,4 @@ def parse_schedule_text(
         except ValidationError as exc:
             raise ValueError(f"Invalid extracted schedule event: {exc}") from exc
     events = _snap_single_explicit_end_time(text, events)
-    return _align_explicit_relative_dates(text, events, ref_date)
+    return _align_explicit_relative_dates(text, events, ref_date, base_date=resolved_base)

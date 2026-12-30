@@ -201,7 +201,7 @@ class TimeManagerController:
         lines: list[str] = []
         if "TimetableCheckRequired" in predicates:
             lines.append("Phát hiện hai buổi học cố định bị trùng giờ nhau nên hệ thống không thể tự đổi lịch. Bạn vui lòng kiểm tra lại thời khóa biểu và sửa lại đúng ngày hoặc khung giờ.")
-        if "MissingTravelTimeClarification" in predicates:
+        elif "MissingTravelTimeClarification" in predicates:
             lines.append("Bạn vui lòng cung cấp thời gian di chuyển giữa hai địa điểm, ví dụ 'di chuyển 25 phút' hoặc điền vào ô Thời gian di chuyển, để mình kiểm tra chính xác hơn.")
         elif "MissingLocationClarification" in predicates:
             lines.append("Một số hoạt động chưa có địa điểm cụ thể.")
@@ -237,11 +237,14 @@ class TimeManagerController:
 
         if overload_before is not None:
             b_lbl = RISK_LABELS[overload_before.risk_level]
-            top_names = [
-                FEATURE_LABELS_VI.get(f.feature, f.feature)
-                for f in overload_before.top_shap_factors[:2]
-            ]
-            reason = f" (ảnh hưởng chính: {', '.join(top_names)})" if top_names else ""
+            if overload_before.risk_level >= 1:
+                top_names = [
+                    FEATURE_LABELS_VI.get(f.feature, f.feature)
+                    for f in overload_before.top_shap_factors[:2]
+                ]
+                reason = f" (ảnh hưởng chính: {', '.join(top_names)})" if top_names else ""
+            else:
+                reason = ""
             lines.append(f"Mức độ áp lực lịch trình hiện tại: {b_lbl}{reason}.")
         if overload_after is not None and overload_before is not None and overload_after.risk_level != overload_before.risk_level:
             a_lbl = RISK_LABELS[overload_after.risk_level]

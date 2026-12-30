@@ -276,3 +276,53 @@ def test_extract_user_travel_minutes_and_realtime_dates() -> None:
         reference_date=date(2026, 12, 30),
     )
     assert [e.start_at.date().isoformat() for e in tomorrow_events] == ["2026-12-31", "2026-12-31"]
+
+
+def test_repair_saturday_overnight_multi_ruoi_and_clean_fallback_titles() -> None:
+    """Fix Saturday overnight drift to Sunday, multi-event '3 rưỡi chiều' -> 15:30, and clean E1-08.14 fallback."""
+
+    class _DriftedSaturdayBackend:
+        def generate_json(self, prompt: str) -> str:
+            return json.dumps(
+                [{"title": "Làm ca đêm", "type": "work", "days": [8], "start": "22:00", "end": "02:00", "loc": "Store_Q1", "fixed": False}],
+                ensure_ascii=False,
+            )
+
+    sat_events = parse_schedule_text(
+        "Văn bản: Thứ 7 làm ca đêm từ 22h đến 2h sáng ở Store_Q1",
+        backend=_DriftedSaturdayBackend(),
+        base_date="2026-12-28",
+        reference_date=date(2026, 12, 30),
+    )
+    assert len(sat_events) == 1
+    assert sat_events[0].start_at.date().isoformat() == "2027-01-02"
+    assert sat_events[0].end_at.date().isoformat() == "2027-01-03"
+
+    class _DroppedHalfHourBackend:
+        def generate_json(self, prompt: str) -> str:
+            return json.dumps(
+                [
+                    {"title": "Học AI", "type": "study", "days": [2], "start": "07:30", "end": "11:30", "loc": "Hutech quận 9", "fixed": True},
+                    {"title": "Làm ca", "type": "work", "days": [2], "start": "11:30", "end": "15:00", "loc": "quán cafe Thủ Đức", "fixed": False},
+                ],
+                ensure_ascii=False,
+            )
+
+    half_events = parse_schedule_text(
+        "Văn bản: Thứ 2 tuần này mình học AI từ 7 rưỡi tới 11 rưỡi ở Hutech quận 9, xong chạy qua quán cafe Thủ Đức làm ca 11 rưỡi đến 3 rưỡi chiều",
+        backend=_DroppedHalfHourBackend(),
+        base_date="2026-12-28",
+        reference_date=date(2026, 12, 30),
+    )
+    assert half_events[1].end_at.strftime("%H:%M") == "15:30"
+
+    fb_events = parse_schedule_text(
+        "Thứ 3 mình học Trí tuệ nhân tạo 07:30-11:30 ở Hutech, cùng thứ 3 học Bảo mật thông tin 09:00-11:30 ở E1-08.14",
+        backend=None,
+        base_date="2026-12-28",
+        reference_date=date(2026, 12, 30),
+    )
+    assert len(fb_events) == 2
+    assert fb_events[0].title == "Học Trí tuệ nhân tạo"
+    assert fb_events[1].title == "Học Bảo mật thông tin"
+    assert fb_events[1].location_id == "E1-08.14"

@@ -305,6 +305,7 @@
 
     let lastBefore = [];
     let lastProposed = [];
+    let lastValidProposed = [];
     let lastUnresolvedConflict = false;
     let activeCalTab = 'proposed';
     let activeCalView = 'week';
@@ -648,6 +649,7 @@
 
     document.getElementById('clearSavedBtn').onclick = async () => {
       localStorage.removeItem('tm_saved_schedule');
+      lastValidProposed = [];
       try { await fetch('/api/schedule?student_id=SV001', { method: 'DELETE' }); } catch {}
       if (activeCalTab === 'saved') renderActiveCalendar();
       confirmMsg.textContent = 'Đã xóa lịch đã lưu';
@@ -702,6 +704,7 @@
         activeCalTab = 'before';
         syncSegButtons('.cal-tab', 'calTab', 'before');
       } else if (lastProposed.length) {
+        lastValidProposed = lastProposed;
         activeCalTab = 'proposed';
         syncSegButtons('.cal-tab', 'calTab', 'proposed');
       }
@@ -766,7 +769,7 @@
       const historyPayload = chatHistory.slice(-8);
       chatHistory.push({ role: 'user', content: text });
       const loadingEl = addMsg('assistant', 'Đang xử lý...', 'loadingMsg');
-      const combinedContext = [...getSavedSchedule(), ...lastProposed]
+      const combinedContext = [...getSavedSchedule(), ...lastValidProposed]
         .map(({ is_saved, ...rest }) => rest)
         .filter((ev, idx, arr) => arr.findIndex(x => x.start_at === ev.start_at && x.title === ev.title) === idx);
       try {
