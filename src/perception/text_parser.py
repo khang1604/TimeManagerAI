@@ -423,6 +423,40 @@ def _expand_compact_items(
     return expanded
 
 
+def _align_explicit_relative_dates(
+    raw_text: str,
+    events: list[ScheduleEvent],
+    reference_date: date,
+) -> list[ScheduleEvent]:
+    """Deterministically anchor dates when text specifies a single date cue ('hôm nay', 'ngày mai', 'ngày mốt', or DD/MM)."""
+    if not events:
+        return events
+    body = raw_text.rsplit("Văn bản:", 1)[-1].lower()
+    if re.search(r"thứ\s*[2-7]|chủ\s*nhật|\bcn\b", body):
+        return events
+    cues: list[date] = []
+    for m in re.finditer(r"(?:ngày\s*)?(\d{1,2})/(\d{1,2})(?:/(\d{4}))?", body):
+        try:
+            cues.append(date(int(m.group(3)) if m.group(3) else reference_date.year, int(m.group(2)), int(m.group(1))))
+        except ValueError:
+            pass
+    if "ngày mốt" in body or "ngày kia" in body:
+        cues.append(reference_date + timedelta(days=2))
+    if "ngày mai" in body or re.search(r"\bmai\b", body):
+        cues.append(reference_date + timedelta(days=1))
+    if "hôm nay" in body:
+        cues.append(reference_date)
+    if len(set(cues)) != 1:
+        return events
+    target_date = cues[0]
+    aligned: list[ScheduleEvent] = []
+    for ev in events:
+        delta = ev.end_at - ev.start_at
+        new_start = ev.start_at.replace(year=target_date.year, month=target_date.month, day=target_date.day)
+        aligned.append(ev.model_copy(update={"start_at": new_start, "end_at": new_start + delta}))
+    return aligned
+
+
 def parse_schedule_text(
     text: str,
     backend: TextLLMBackend | None = None,
@@ -434,8 +468,9 @@ def parse_schedule_text(
     """Parse natural-language schedule text into validated ScheduleEvent objects."""
     if not text.strip():
         return []
-    resolved_base = base_date or current_week_monday(reference_date).isoformat()
-    active_backend = backend or RuleFallbackTextBackend(default_date=resolved_base, reference_date=reference_date)
+    ref_date = reference_date or datetime.now(TZ_VN).date()
+    resolved_base = base_date or current_week_monday(ref_date).isoformat()
+    active_backend = backend or RuleFallbackTextBackend(default_date=resolved_base, reference_date=ref_date)
     raw_json = _strip_code_fences(active_backend.generate_json(text))
     payload = json.loads(raw_json)
     if isinstance(payload, dict):
@@ -457,4 +492,5 @@ def parse_schedule_text(
             events.append(ScheduleEvent.model_validate(cleaned))
         except ValidationError as exc:
             raise ValueError(f"Invalid extracted schedule event: {exc}") from exc
-    return _snap_single_explicit_end_time(text, events)
+    events = _snap_single_explicit_end_time(text, events)
+    return _align_explicit_relative_dates(text, events, ref_date)

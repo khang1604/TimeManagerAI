@@ -178,6 +178,7 @@ class AnalyzeTextRequest(BaseModel):
     use_gpu: bool = True
     history: list[dict[str, str]] = []
     saved_events: list[dict[str, Any]] = []
+    pending_before_events: list[dict[str, Any]] = []
     travel_minutes: float | None = None
     client_today: str | None = None
 
@@ -262,7 +263,11 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
             ),
         }
 
-    is_travel_followup = _is_conversational_query(raw) and in_text_travel is not None and bool(req.saved_events)
+    is_travel_followup = (
+        _is_conversational_query(raw)
+        and in_text_travel is not None
+        and bool(req.pending_before_events or req.saved_events)
+    )
 
     if _is_conversational_query(raw) and not is_travel_followup:
         saved = ScheduleRepository().list_student_events(req.student_id)
@@ -320,14 +325,15 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
         backend = _get_qwen() if req.use_gpu else None
     else:
         weekday_vi = _WEEKDAY_VI[today.weekday()]
+        tomorrow_str = (today + timedelta(days=1)).isoformat()
         prompt = (
-            f"Hôm nay là {weekday_vi}, ngày {today.isoformat()} (Thứ 2 tuần này là {monday.isoformat()}). "
+            f"Hôm nay là {weekday_vi}, ngày {today.isoformat()}, ngày mai là {tomorrow_str} (Thứ 2 tuần này là {monday.isoformat()}). "
             "Trích xuất các sự kiện thực tế người dùng ĐANG CÓ thành JSON array ngắn gọn (KHÔNG trích xuất giả định trong câu hỏi như 'có nên làm ca tối ko'). "
             "Mỗi phần tử chỉ gồm các khóa: title, type ('study'|'work'), days (mảng số thứ trong tuần: 2..7, CN=8), "
             "date (tùy chọn 'YYYY-MM-DD' nếu người dùng nêu ngày cụ thể như 'hôm nay', 'ngày mai', 'ngày 20/05', 'tuần sau'), "
             "start ('HH:MM' 24h), end ('HH:MM' 24h), diff (1-5 hoặc null), loc (tên địa điểm hoặc null), fixed (true|false). "
             "Quy ước khi thiếu số giờ cụ thể: 'sáng' -> start='07:30', 'chiều' -> start='13:00', 'tối' -> start='18:00' (KHÔNG dùng '00:00' cho buổi sáng). "
-            "Đổi giờ 12h sang 24h chính xác (+12 cho chiều/tối, vd: '5h chiều' -> '17:00', '6h tối' -> '18:00', '9h tối' -> '21:00'). "
+            "Đổi giờ 12h và 'rưỡi' sang 24h chính xác (vd: '7 rưỡi' -> '07:30', '3 rưỡi chiều' -> '15:30', '5h chiều' -> '17:00', '6h tối' -> '18:00', '9h tối' -> '21:00'). "
             "Tiêu đề sự kiện gọn sạch (vd: 'Học' hoặc 'Học AI', KHÔNG chứa từ thừa như 'Học từ'). "
             f"Văn bản: {raw}"
         )
@@ -351,8 +357,9 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
                 reference_date=today,
             )
 
+    base_context_raw = req.pending_before_events if (is_travel_followup and req.pending_before_events) else req.saved_events
     saved_objs: list[ScheduleEvent] = []
-    for raw_saved in req.saved_events:
+    for raw_saved in base_context_raw:
         try:
             saved_objs.append(ScheduleEvent.model_validate(raw_saved))
         except Exception:

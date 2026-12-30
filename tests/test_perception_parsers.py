@@ -257,3 +257,22 @@ def test_extract_user_travel_minutes_and_realtime_dates() -> None:
         reference_date=date(2026, 5, 6),
     )
     assert [e.start_at.date().isoformat() for e in events] == ["2026-05-06", "2026-05-07", "2026-05-20"]
+
+    # Mock LLM omitting 'date' on a 'Ngày mai' prompt -> deterministically anchored to tomorrow
+    class _ForgotTomorrowDateBackend:
+        def generate_json(self, prompt: str) -> str:
+            return json.dumps(
+                [
+                    {"title": "Học Bảo mật", "type": "study", "days": [2], "start": "08:00", "end": "11:00", "loc": "E1-08.16", "fixed": True},
+                    {"title": "Đi làm thêm", "type": "work", "days": [2], "start": "13:00", "end": "17:00", "loc": "Q9", "fixed": False},
+                ],
+                ensure_ascii=False,
+            )
+
+    tomorrow_events = parse_schedule_text(
+        "Hôm nay là 2026-12-30.\nVăn bản: Ngày mai mình có tiết Bảo mật 8h-11h ở E1-08.16, chiều đi làm thêm 13h-17h ở Q9",
+        backend=_ForgotTomorrowDateBackend(),
+        base_date="2026-12-28",
+        reference_date=date(2026, 12, 30),
+    )
+    assert [e.start_at.date().isoformat() for e in tomorrow_events] == ["2026-12-31", "2026-12-31"]

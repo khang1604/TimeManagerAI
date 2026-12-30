@@ -107,12 +107,15 @@ def test_missing_travel_time_requests_user_input_and_followup_works(tmp_path: Pa
 
     res_followup = analyze_text(
         AnalyzeTextRequest(
-            text="di chuyển 25 phút",
+            text="à từ trường chạy qua quán đó mất tầm 30 phút á",
             use_gpu=False,
-            saved_events=res_no_travel["before_events"],
+            saved_events=res_no_travel["proposed_events"],
+            pending_before_events=res_no_travel["before_events"],
             client_today="2026-05-06",
         )
     )
     followup_conclusions = {v["conclusion"] for v in res_followup["violations"]}
     assert "TravelConflict" in followup_conclusions
     assert "MissingTravelTimeClarification" not in followup_conclusions
+    assert "30 phút" in res_followup["explanation_vi"]
+    assert "WORK_ORIG" not in res_followup["explanation_vi"]

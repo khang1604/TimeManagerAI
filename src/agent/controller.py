@@ -150,6 +150,7 @@ class TimeManagerController:
             violations=violations,
             predicates=predicates,
             solver_result=solver_result,
+            proposed_events=proposed_events,
             overload_before=overload_before,
             overload_after=overload_after,
         )
@@ -178,6 +179,7 @@ class TimeManagerController:
         violations: list[RuleViolation],
         predicates: set[str],
         solver_result: SolverResult | None,
+        proposed_events: list[ScheduleEvent],
         overload_before: OverloadPrediction | None,
         overload_after: OverloadPrediction | None,
     ) -> str:
@@ -202,14 +204,11 @@ class TimeManagerController:
 
         if solver_result is not None:
             if solver_result.status in ("OPTIMAL", "FEASIBLE") and solver_result.selected_shift_ids:
-                shift_labels = {
-                    "1300": "13:00–17:00",
-                    "1400": "14:00–18:00",
-                    "1800": "18:00–22:00",
-                    "1130": "11:30–15:30",
-                }
+                chosen_by_id = {ev.event_id: ev for ev in proposed_events}
                 shift_text = ", ".join(
-                    next((lbl for k, lbl in shift_labels.items() if k in sid), sid)
+                    f"{chosen_by_id[sid].start_at.strftime('%H:%M')}–{chosen_by_id[sid].end_at.strftime('%H:%M')}"
+                    if sid in chosen_by_id
+                    else sid
                     for sid in solver_result.selected_shift_ids
                 )
                 lines.append(f"Gợi ý: bạn nên chọn ca làm {shift_text} để đủ thời gian di chuyển và nghỉ ngơi.")
