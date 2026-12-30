@@ -138,3 +138,46 @@ def test_fixed_study_overlap_blocks_proposal_and_warns_timetable_check() -> None
     assert res["proposed_events"] == []
     assert "kiểm tra lại thời khóa biểu" in res["explanation_vi"].lower()
     assert "Bạn có muốn lưu lịch này không?" not in res["explanation_vi"]
+
+
+def test_conversational_chat_clean_reply_and_xgboost_grounding(monkeypatch) -> None:
+    """Conversational Q&A passes clean raw user text, grounds system prompt with XGBoost, and strips robotic prefixes."""
+    from src.api import server as api_server
+
+    captured: dict[str, str] = {}
+
+    class _MockChatQwen:
+        def generate_text(self, system_prompt: str, user_prompt: str, history=None) -> str:
+            captured["system"] = system_prompt
+            captured["user"] = user_prompt
+            return (
+                "Tin nhắn của bạn: Mức độ quá tải tuần này thế nào?\n"
+                "Trả lời của TimeManager AI: Tuần này mức áp lực của bạn đang ở mức Thấp.\n"
+                "Ghi chú hệ thống: Bạn vẫn còn nhiều thời gian nghỉ ngơi."
+            )
+
+    monkeypatch.setattr(api_server, "_get_qwen", lambda: _MockChatQwen())
+    res = api_server.analyze_text(
+        api_server.AnalyzeTextRequest(
+            text="Mức độ quá tải tuần này thế nào?",
+            use_gpu=True,
+            saved_events=[
+                {
+                    "event_id": "E1",
+                    "student_id": "SV001",
+                    "title": "Toán rời rạc",
+                    "event_type": "study",
+                    "start_at": "2026-12-28T08:00:00+07:00",
+                    "end_at": "2026-12-28T10:00:00+07:00",
+                    "location_id": "P.302",
+                    "is_fixed": True,
+                }
+            ],
+        )
+    )
+    assert captured["user"] == "Mức độ quá tải tuần này thế nào?"
+    assert "XGBoost: Thấp" in captured["system"]
+    assert "Tin nhắn của bạn:" not in res["explanation_vi"]
+    assert "Trả lời của TimeManager AI:" not in res["explanation_vi"]
+    assert "Ghi chú hệ thống:" not in res["explanation_vi"]
+    assert "Tuần này mức áp lực của bạn đang ở mức Thấp." in res["explanation_vi"]

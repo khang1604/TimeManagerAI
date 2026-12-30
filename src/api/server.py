@@ -208,11 +208,17 @@ def health() -> dict[str, Any]:
 
 
 def _clean_chat_reply(text: str) -> str:
-    """Strip markdown markers, emojis, and stray non-Vietnamese script noise from LLM replies."""
+    """Strip markdown markers, emojis, stray scripts, and robotic prompt-echo prefixes."""
     import re
 
     cleaned = text.replace("**", "").replace("##", "")
     cleaned = re.sub(r"[\U0001F300-\U0001FAFF\u2600-\u27BF\u4E00-\u9FFF\u0E00-\u0E7F\u3040-\u30FF\uAC00-\uD7AF]", "", cleaned)
+    cleaned = re.sub(r"(?im)^\s*Tin\s+nhắn\s+của\s+(?:bạn|sinh\s+viên)\s*:[^\n]*\n?", "", cleaned)
+    cleaned = re.sub(
+        r"(?im)^\s*(?:Trả\s+lời(?:\s+của\s+TimeManager\s+AI)?|Phản\s+hồi|Ghi\s+chú(?:\s+hệ\s+thống)?|Khuyên\s+bảo)\s*:\s*",
+        "",
+        cleaned,
+    )
     return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
 
 
@@ -284,23 +290,44 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
             f"{e.title} ({e.start_at.strftime('%d/%m %H:%M')}-{e.end_at.strftime('%H:%M')}, {e.location_id or 'chưa rõ địa điểm'})"
             for e in context_events
         ) or "chưa có sự kiện nào"
+        grounding_note = "Chưa có dữ liệu lịch để chấm mức quá tải."
+        if context_events:
+            ctx_resp = TimeManagerController(travel_lookup=travel_lookup, nlg_backend=None).analyze_and_propose(
+                student_id=req.student_id,
+                events=context_events,
+                available_shifts=None,
+            )
+            risk_map = {0: "Thấp", 1: "Trung bình", 2: "Cao"}
+            risk_txt = risk_map.get(ctx_resp.overload_before.risk_level, "Thấp") if ctx_resp.overload_before else "Thấp"
+            total_h = sum(e.duration_minutes for e in context_events) / 60.0
+            ctx_viols = "; ".join(
+                dict.fromkeys(v.message for v in ctx_resp.violations if v.conclusion != "RequireRescheduling")
+            ) or "không có vi phạm"
+            grounding_note = (
+                f"Tổng thời lượng đã ghi nhận: {total_h:.1f} giờ. "
+                f"Mức độ áp lực dự báo từ XGBoost: {risk_txt}. "
+                f"Cảnh báo hiện tại: {ctx_viols}."
+            )
         if backend is not None and hasattr(backend, "generate_text"):
             reply = _clean_chat_reply(
                 backend.generate_text(
-                    "Bạn là trợ lý TimeManager AI chuyên về xếp lịch học, sắp xếp ca làm việc, phát hiện xung đột lịch và dự báo quá tải tuần cho sinh viên. "
-                    "TUYỆT ĐỐI KHÔNG tự bịa giờ giấc cụ thể nếu người dùng chưa nêu, KHÔNG tư vấn phương tiện đi lại (xe máy/xe buýt/Google Maps), thời tiết hay chủ đề ngoài phạm vi xếp lịch và quá tải. "
-                    "Không bắt buộc người dùng phải khai báo tên địa điểm làm việc nếu họ chỉ hỏi tư vấn chung (vd: có nên làm thêm ca tối hay không); hãy tư vấn nguyên tắc an toàn và hỏi thêm khung giờ dự kiến nếu cần kiểm tra chi tiết. "
-                    "Nếu người dùng mới nêu buổi/ngày học hoặc ca làm nhưng thiếu giờ bắt đầu - kết thúc, hãy tóm tắt ngắn gọn thông tin đã nhận và hỏi lại khung giờ còn thiếu. "
-                    "Chỉ viết tiếng Việt tự nhiên, ngắn gọn, văn xuôi/gạch đầu dòng thuần túy, KHÔNG dùng emoji/icon và KHÔNG dùng ký hiệu Markdown như ** hay ##.",
-                    f"Lịch hiện tại của sinh viên: {saved_summary}.\nTin nhắn của sinh viên: {raw}",
+                    "Bạn là trợ lý TimeManager AI đang trò chuyện trực tiếp, thân thiện bằng tiếng Việt với sinh viên về xếp lịch học, ca làm việc và dự báo quá tải. "
+                    "Hãy trả lời thẳng vào câu hỏi như người thật nói chuyện (xưng 'mình' - 'bạn'), ngắn gọn 1-3 câu tự nhiên. "
+                    "TUYỆT ĐỐI KHÔNG lặp lại câu hỏi của người dùng, KHÔNG viết các nhãn máy móc như 'Tin nhắn của bạn:', 'Trả lời:', 'Ghi chú hệ thống:', 'Khuyên bảo:', KHÔNG dùng emoji và KHÔNG dùng Markdown (** hay ##). "
+                    "Quy chuẩn nghỉ ngơi của hệ thống: nghỉ ít nhất 45 phút giữa hai buổi bình thường, 60 phút sau môn học nặng, chưa tính thời gian di chuyển do sinh viên tự cung cấp. "
+                    "TUYỆT ĐỐI không bịa mức áp lực khác với kết quả XGBoost bên dưới và không tư vấn chủ đề ngoài phạm vi lịch trình.\n"
+                    f"Ngữ cảnh lịch hiện tại của sinh viên: {saved_summary}.\n"
+                    f"Kết quả phân tích thực tế: {grounding_note}",
+                    raw,
                     history=req.history,
                 )
             )
+        elif context_events:
+            reply = f"Hiện lịch của bạn có {len(context_events)} hoạt động. {grounding_note}"
         else:
             reply = (
-                "Chào bạn! Tôi là trợ lý TimeManager AI. Bạn có thể nhập lịch học và ca làm bằng tiếng Việt "
-                "(vd: 'học AI 07:30-11:30 tại Campus, ca làm 11:30-15:30 tại Store_Q1'), tải ảnh bảng phân ca "
-                "hoặc file CSV để tôi kiểm tra xung đột, đề xuất ca thay thế và dự báo nguy cơ quá tải."
+                "Chào bạn! Mình là trợ lý TimeManager AI. Bạn cứ nhắn lịch học và ca làm bằng tiếng Việt "
+                "hoặc đính kèm ảnh lịch để mình kiểm tra xung đột và dự báo mức quá tải nhé."
             )
         return {
             "is_chat": True,
@@ -407,10 +434,13 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
         risk_txt = risk_map.get(resp.overload_before.risk_level, "Thấp") if resp.overload_before else "Thấp"
         resp.explanation_vi = _clean_chat_reply(
             backend.generate_text(
-                "Bạn là trợ lý TimeManager AI. Dựa vào kết quả phân tích lịch và mức áp lực bên dưới, hãy trả lời trực tiếp câu hỏi tư vấn của sinh viên bằng tiếng Việt tự nhiên, ngắn gọn, rõ ràng. "
-                "Chỉ nêu con số giờ dựa đúng trên lịch đã phân tích, TUYỆT ĐỐI không tự tính sai thời gian nghỉ đêm. "
-                "Không bắt buộc sinh viên phải khai báo địa điểm làm việc mới tư vấn được. Không dùng emoji/icon và không dùng Markdown (** hay ##).",
-                f"Lịch đã phân tích: {ev_summary}.\nCảnh báo hệ thống: {viol_summary}.\nMức áp lực dự báo (XGBoost): {risk_txt}.\nCâu hỏi của sinh viên: {raw}",
+                "Bạn là trợ lý TimeManager AI đang trò chuyện tự nhiên bằng tiếng Việt với sinh viên (xưng 'mình' - 'bạn'). "
+                "Hãy trả lời thẳng câu hỏi tư vấn trong 2-3 câu rõ ràng, thân thiện dựa đúng trên kết quả phân tích bên dưới. "
+                "TUYỆT ĐỐI KHÔNG lặp lại câu hỏi, KHÔNG viết nhãn máy móc ('Tin nhắn của bạn:', 'Trả lời:', 'Ghi chú hệ thống:'), không tự tính sai thời gian nghỉ đêm, không dùng emoji hay Markdown (** hoặc ##).\n"
+                f"Lịch đã phân tích: {ev_summary}.\n"
+                f"Cảnh báo hệ thống: {viol_summary}.\n"
+                f"Mức áp lực dự báo (XGBoost): {risk_txt}.",
+                raw,
                 history=req.history,
             )
         )
