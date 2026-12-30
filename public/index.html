@@ -179,7 +179,7 @@
     }
   </style>
 </head>
-<body class="min-h-screen flex flex-col">
+<body class="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col">
   <header class="tm-header h-14 px-4 sm:px-6 flex items-center justify-between gap-4 shrink-0">
     <div class="flex items-center gap-2.5 min-w-0">
       <span class="w-8 h-8 rounded-lg flex items-center justify-center text-white shrink-0" style="background:var(--brand)">
@@ -196,10 +196,10 @@
     </button>
   </header>
 
-  <main class="flex-1 max-w-[1600px] w-full mx-auto p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-3.5 lg:h-[calc(100vh-3.5rem)] lg:overflow-hidden">
+  <main class="flex-1 min-h-0 max-w-[1600px] w-full mx-auto p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 lg:grid-rows-[minmax(0,1fr)] gap-3.5 lg:overflow-hidden">
     <!-- Left Column: 40% Chat -->
-    <section class="tm-card lg:col-span-5 flex flex-col overflow-hidden h-[68vh] lg:h-full">
-      <div id="chatBox" class="flex-1 overflow-y-auto overflow-x-hidden p-4 space-y-3 text-sm"></div>
+    <section class="tm-card lg:col-span-5 flex flex-col min-h-0 overflow-hidden h-[68vh] lg:h-full">
+      <div id="chatBox" class="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-4 space-y-3 text-sm"></div>
 
       <form id="chatForm" class="p-3 space-y-2 shrink-0" style="border-top:1px solid var(--border)">
         <div class="flex flex-wrap items-center gap-2 text-xs">
@@ -227,9 +227,9 @@
     </section>
 
     <!-- Right Column: 60% Calendar + Analysis -->
-    <section class="lg:col-span-7 flex flex-col gap-3.5 lg:h-full lg:min-h-0">
+    <section class="lg:col-span-7 flex flex-col gap-3.5 min-h-0 lg:h-full">
       <!-- Calendar Card -->
-      <div class="tm-card p-3.5 flex flex-col flex-1 min-h-[380px] lg:min-h-0">
+      <div class="tm-card p-3.5 flex flex-col flex-1 min-h-[420px] lg:min-h-0 overflow-hidden">
         <!-- Toolbar Row 1: Schedule source tabs + Save/Clear actions -->
         <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5" style="border-bottom:1px solid var(--border-subtle)">
           <div class="tm-segment" role="tablist" aria-label="Nguồn lịch">
@@ -462,8 +462,10 @@
       'Chào bạn! Hãy nhập lịch học, ca làm việc hoặc tải tệp ảnh lịch để kiểm tra xung đột và dự báo quá tải.\nNếu di chuyển giữa hai địa điểm khác nhau, hãy nhập thêm số phút ở ô Thời gian di chuyển.'
     );
 
+    let calWeekScrolled = false;
     function renderWeekCalendar(elId, events) {
       const el = document.getElementById(elId);
+      const prevScrollTop = el.scrollTop;
       const list = events || [];
       const monday = getMondayOf(calCursorDate);
       const sunday = new Date(monday);
@@ -483,39 +485,48 @@
       const dayIdxByIso = Object.fromEntries(days.map((d, i) => [d.iso, i]));
 
       const byDay = Array.from({ length: 7 }, () => []);
-      let minMin = 7 * 60;
-      let maxMin = 22 * 60;
       list.forEach(e => {
         const s = new Date(e.start_at);
         const en = new Date(e.end_at);
         if (Number.isNaN(s.getTime()) || Number.isNaN(en.getTime())) return;
-        const dIdx = dayIdxByIso[toLocalIsoDate(s)];
-        if (dIdx === undefined) return;
+        const startIso = toLocalIsoDate(s);
+        const endIso = toLocalIsoDate(en);
         const sMin = s.getHours() * 60 + s.getMinutes();
-        let eMin = en.getHours() * 60 + en.getMinutes();
-        if (toLocalIsoDate(en) !== toLocalIsoDate(s) || eMin <= sMin) eMin = 23 * 60;
-        minMin = Math.min(minMin, sMin);
-        maxMin = Math.max(maxMin, eMin);
-        byDay[dIdx].push({ ev: e, sMin, eMin });
+        const eMinRaw = en.getHours() * 60 + en.getMinutes();
+        const crossesMidnight = endIso !== startIso;
+
+        if (dayIdxByIso[startIso] !== undefined) {
+          byDay[dayIdxByIso[startIso]].push({
+            ev: e,
+            sMin,
+            eMin: crossesMidnight ? 24 * 60 : Math.max(sMin + 24, eMinRaw),
+          });
+        }
+        if (crossesMidnight && eMinRaw > 0 && dayIdxByIso[endIso] !== undefined) {
+          byDay[dayIdxByIso[endIso]].push({
+            ev: e,
+            sMin: 0,
+            eMin: Math.max(24, eMinRaw),
+          });
+        }
       });
 
-      const START_HOUR = Math.max(6, Math.floor(minMin / 60));
-      const END_HOUR = Math.min(23, Math.ceil(maxMin / 60));
-      const PX_PER_HOUR = 26;
-      const TOTAL_HEIGHT = Math.max(260, (END_HOUR - START_HOUR) * PX_PER_HOUR);
+      const START_HOUR = 0;
+      const END_HOUR = 24;
+      const PX_PER_HOUR = 34;
+      const TOTAL_HEIGHT = (END_HOUR - START_HOUR) * PX_PER_HOUR;
 
       byDay.forEach(dayList => dayList.forEach(item => {
-        item.sMin = Math.max(START_HOUR * 60, Math.min(END_HOUR * 60 - 20, item.sMin));
-        item.eMin = Math.min(END_HOUR * 60, Math.max(item.sMin + 24, item.eMin));
+        item.sMin = Math.max(0, Math.min(24 * 60 - 20, item.sMin));
+        item.eMin = Math.min(24 * 60, Math.max(item.sMin + 24, item.eMin));
       }));
 
       const now = new Date();
       const nowMin = now.getHours() * 60 + now.getMinutes();
-      const nowInRange = nowMin >= START_HOUR * 60 && nowMin <= END_HOUR * 60;
-      const nowTop = ((nowMin - START_HOUR * 60) / 60) * PX_PER_HOUR;
+      const nowTop = (nowMin / 60) * PX_PER_HOUR;
 
       const headerHtml = `
-        <div class="grid grid-cols-[44px_repeat(7,minmax(78px,1fr))] gap-1.5 mb-1.5 text-center items-center">
+        <div class="sticky top-0 z-20 grid grid-cols-[44px_repeat(7,minmax(78px,1fr))] gap-1.5 pb-1.5 text-center items-center" style="background:var(--surface)">
           <div></div>
           ${days.map(d => `
             <div class="flex flex-col items-center gap-0.5 py-0.5">
@@ -544,7 +555,7 @@
             ? 'left:50%;width:calc(50% - 2px);'
             : (overlapsNext ? 'left:2px;width:calc(50% - 3px);' : 'left:2px;right:2px;');
 
-          const top = ((item.sMin - START_HOUR * 60) / 60) * PX_PER_HOUR;
+          const top = (item.sMin / 60) * PX_PER_HOUR;
           const height = Math.max(24, ((item.eMin - item.sMin) / 60) * PX_PER_HOUR);
           const e = item.ev;
           const loc = (!e.location_id || e.location_id === 'null') ? '' : e.location_id;
@@ -556,13 +567,19 @@
             ${height >= 42 && loc ? `<div class="opacity-75 truncate">${escapeHtml(loc)}</div>` : ''}
           </div>`;
         }).join('');
-        const nowMarker = (days[colIdx].isToday && nowInRange)
+        const nowMarker = days[colIdx].isToday
           ? `<div class="absolute left-0 right-0 z-10 pointer-events-none flex items-center" style="top:${nowTop}px"><span class="w-2 h-2 rounded-full bg-rose-500 -ml-1"></span><span class="flex-1 h-[1.5px] bg-rose-500"></span></div>`
           : '';
         return `<div class="tm-cal-col relative rounded-xl overflow-hidden" data-today="${days[colIdx].isToday}" style="height:${TOTAL_HEIGHT}px">${hourLines}${cards}${nowMarker}</div>`;
       }).join('');
 
-      el.innerHTML = `<div class="min-w-[600px]">${headerHtml}<div class="grid grid-cols-[44px_repeat(7,minmax(78px,1fr))] gap-1.5 items-start pt-1"><div class="relative" style="height:${TOTAL_HEIGHT}px">${hourLabels}</div>${colsHtml}</div></div>`;
+      el.innerHTML = `<div class="min-w-[600px] pb-3">${headerHtml}<div class="grid grid-cols-[44px_repeat(7,minmax(78px,1fr))] gap-1.5 items-start pt-2"><div class="relative" style="height:${TOTAL_HEIGHT}px">${hourLabels}</div>${colsHtml}</div></div>`;
+      if (!calWeekScrolled) {
+        el.scrollTop = 7 * PX_PER_HOUR;
+        calWeekScrolled = true;
+      } else {
+        el.scrollTop = prevScrollTop;
+      }
     }
 
     function renderMonthCalendar(elId, events) {
