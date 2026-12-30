@@ -181,3 +181,52 @@ def test_conversational_chat_clean_reply_and_xgboost_grounding(monkeypatch) -> N
     assert "Trả lời của TimeManager AI:" not in res["explanation_vi"]
     assert "Ghi chú hệ thống:" not in res["explanation_vi"]
     assert "Tuần này mức áp lực của bạn đang ở mức Thấp." in res["explanation_vi"]
+
+
+def test_audit_regressions_csv_error_advisory_overlap_and_two_day_work_shifts(monkeypatch) -> None:
+    """Verify malformed CSV doesn't 500, advisory '?' doesn't hide fixed overlap, and multi-day work shifts aren't dropped."""
+    from src.api import server as api_server
+
+    # 1) Malformed CSV returns clean Vietnamese message instead of raising 500
+    bad_csv = api_server.analyze_text(
+        api_server.AnalyzeTextRequest(
+            text="event_id,student_id,title,event_type,start_at,end_at\nE1,SV001,Test,study,not-a-date,bad",
+            use_gpu=False,
+        )
+    )
+    assert bad_csv["is_chat"] is True
+    assert "CSV" in bad_csv["explanation_vi"]
+
+    # 2) Advisory '?' on overlapping fixed study classes preserves TimetableCheckRequired warning
+    called_llm = {"called": False}
+
+    class _ShouldNotOverrideBackend:
+        def generate_json(self, prompt: str) -> str:
+            raise ValueError("force offline fallback")
+
+        def generate_text(self, system_prompt: str, user_prompt: str, history=None) -> str:
+            called_llm["called"] = True
+            return "Lịch này ổn."
+
+    monkeypatch.setattr(api_server, "_get_qwen", lambda: _ShouldNotOverrideBackend())
+    ov = api_server.analyze_text(
+        api_server.AnalyzeTextRequest(
+            text="Thứ 3 học AI 07:30-11:30 ở Hutech, Thứ 3 học Bảo mật 09:00-11:30 ở E1-08.14 có ổn không?",
+            use_gpu=True,
+            client_today="2026-12-30",
+        )
+    )
+    assert ov["has_unresolved_conflict"] is True
+    assert called_llm["called"] is False
+    assert "kiểm tra lại thời khóa biểu" in ov["explanation_vi"].lower()
+
+    # 3) Work shift before study (07:30-11:30 work -> 11:30-15:30 study) triggers candidates and doesn't drop other days
+    res_before = api_server.analyze_text(
+        api_server.AnalyzeTextRequest(
+            text="Thứ 2 làm ca 07:30-11:30 ở Store_Q1, Thứ 2 học AI 11:30-15:30 ở Campus; Thứ 4 làm ca 07:30-11:30 ở Store_Q1, Thứ 4 học CTDL 11:30-15:30 ở Campus",
+            use_gpu=False,
+            travel_minutes=20,
+            client_today="2026-12-30",
+        )
+    )
+    assert len(res_before["proposed_events"]) == 4

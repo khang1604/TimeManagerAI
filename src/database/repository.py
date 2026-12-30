@@ -30,7 +30,7 @@ class ScheduleRepository:
     def _connect_pg(self) -> Any:
         import psycopg2
 
-        return psycopg2.connect(self.database_url)
+        return psycopg2.connect(self.database_url, connect_timeout=5)
 
     def _connect_sqlite(self) -> sqlite3.Connection:
         return sqlite3.connect(self.db_path)
@@ -144,6 +144,7 @@ class ScheduleRepository:
         FROM schedule_events
         WHERE student_id = {ph}
         ORDER BY start_at ASC
+        LIMIT 100
         """
         if self.database_url:
             with self._connect_pg() as conn:

@@ -326,3 +326,24 @@ def test_repair_saturday_overnight_multi_ruoi_and_clean_fallback_titles() -> Non
     assert fb_events[0].title == "Học Trí tuệ nhân tạo"
     assert fb_events[1].title == "Học Bảo mật thông tin"
     assert fb_events[1].location_id == "E1-08.14"
+
+
+def test_parse_flexible_llm_hhmm_strings() -> None:
+    """Compact LLM times like '7h30', '17h', '24:00' parse safely without ValueError."""
+
+    class _FlexibleTimeBackend:
+        def generate_json(self, prompt: str) -> str:
+            return json.dumps(
+                [
+                    {"title": "Học AI", "type": "study", "days": [2], "start": "7h30", "end": "11h", "loc": "Hutech", "fixed": True},
+                    {"title": "Ca tối", "type": "work", "days": [2], "start": "20:00:00", "end": "24:00", "loc": "Store_Q1", "fixed": False},
+                ],
+                ensure_ascii=False,
+            )
+
+    events = parse_schedule_text("dummy", backend=_FlexibleTimeBackend(), base_date="2026-12-28")
+    assert len(events) == 2
+    assert events[0].start_at.strftime("%H:%M") == "07:30"
+    assert events[0].end_at.strftime("%H:%M") == "11:00"
+    assert events[1].end_at.strftime("%H:%M") == "00:00"
+    assert events[1].end_at.date().isoformat() == "2026-12-29"

@@ -408,6 +408,20 @@ def _sanitize_extracted_item(
     return fixed
 
 
+def _parse_hhmm(raw: Any, fallback: tuple[int, int]) -> tuple[int, int]:
+    """Parse flexible LLM time strings ('07:30', '7h30', '7h', '07:30:00', '24:00') safely."""
+    text = str(raw or "").strip().lower()
+    m = re.search(r"(\d{1,2})\s*[:h]\s*(\d{1,2})?", text)
+    if m:
+        hh = int(m.group(1))
+        mm = int(m.group(2) or 0)
+        return (hh % 24, max(0, min(59, mm)))
+    m_num = re.fullmatch(r"(\d{1,2})", text)
+    if m_num:
+        return (int(m_num.group(1)) % 24, 0)
+    return fallback
+
+
 def _expand_compact_items(
     payload: list[dict[str, Any]],
     base_date: str | None = None,
@@ -420,10 +434,8 @@ def _expand_compact_items(
         if "start_at" in item and "end_at" in item:
             expanded.append(item)
             continue
-        s_str = str(item.get("start") or "08:00")
-        e_str = str(item.get("end") or "12:00")
-        sh, sm = (int(x) for x in s_str.split(":")[:2])
-        eh, em = (int(x) for x in e_str.split(":")[:2])
+        sh, sm = _parse_hhmm(item.get("start"), (8, 0))
+        eh, em = _parse_hhmm(item.get("end"), (12, 0))
         # Guard against LLM outputting 00:00 for vague "từ sáng" when ending in daytime/afternoon
         if sh == 0 and sm == 0 and 8 <= eh <= 20:
             sh, sm = 7, 30

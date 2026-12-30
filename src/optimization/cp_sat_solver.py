@@ -46,6 +46,14 @@ def solve_personal_cpsat(
     x = [model.new_bool_var(f"x_{i}") for i in range(len(available))]
     model.add(sum(x) == target_shifts)
 
+    if target_shifts > 1:
+        by_day: dict[Any, list[int]] = {}
+        for i, c in enumerate(available):
+            by_day.setdefault(c.start_at.date(), []).append(i)
+        if len(by_day) == target_shifts:
+            for idxs in by_day.values():
+                model.add(sum(x[i] for i in idxs) == 1)
+
     cand_events = [c.to_schedule_event(student_id) for c in available]
     all_events = list(fixed_events) + cand_events
     _, edges = build_conflict_graph(all_events, travel_lookup=travel_lookup)

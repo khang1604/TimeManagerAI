@@ -450,6 +450,7 @@
         img.alt = 'Ảnh lịch tải lên';
         img.className = 'mt-2 max-h-52 rounded-lg object-contain bg-white';
         img.style.border = '1px solid var(--border)';
+        img.onload = () => URL.revokeObjectURL(imageUrl);
         div.appendChild(img);
       }
       chatBox.appendChild(div);
@@ -863,6 +864,12 @@
         if (res.ok) {
           loadingEl.remove();
           renderResult(await res.json());
+          return;
+        }
+        const errData = await res.json().catch(() => null);
+        if (errData?.detail) {
+          loadingEl.remove();
+          addMsg('assistant', String(errData.detail));
           return;
         }
       } catch {}

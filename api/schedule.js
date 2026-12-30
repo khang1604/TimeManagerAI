@@ -35,12 +35,13 @@ export default async function handler(req, res) {
       FROM schedule_events
       WHERE student_id = ${studentId}
       ORDER BY start_at ASC
+      LIMIT 100
     `;
     return res.status(200).json({ events: rows });
   }
 
   if (req.method === 'POST') {
-    const events = Array.isArray(req.body?.events) ? req.body.events : [];
+    const events = (Array.isArray(req.body?.events) ? req.body.events : []).slice(0, 100);
     let saved = 0;
     for (let i = 0; i < events.length; i += 1) {
       const ev = events[i];

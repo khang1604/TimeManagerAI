@@ -85,56 +85,63 @@ def _build_dynamic_candidates(
     events: list[ScheduleEvent],
     include_alt: bool,
     travel_minutes: float | None = None,
-) -> tuple[list[ScheduleEvent], list[WorkShiftCandidate] | None]:
-    """Build same-day, same-location alternative shifts when a daytime work shift conflicts."""
+) -> tuple[list[ScheduleEvent], list[WorkShiftCandidate] | None, int]:
+    """Build same-day alternative shifts for every conflicting work shift (in either direction)."""
     min_gap_sec = ((travel_minutes or 0.0) + 45.0) * 60.0
-    conflicting_ids: set[str] = set()
+    conflicting_works: list[ScheduleEvent] = []
+    seen_days: set[date] = set()
     for e in events:
-        if e.event_type != "work":
+        if e.event_type != "work" or e.start_at.date() in seen_days:
             continue
         for other in events:
             if other.event_id == e.event_id or other.start_at.date() != e.start_at.date():
                 continue
             overlaps = other.start_at < e.end_at and e.start_at < other.end_at
-            gap_sec = (e.start_at - other.end_at).total_seconds()
-            if overlaps or (0 <= gap_sec < min_gap_sec):
-                conflicting_ids.add(e.event_id)
+            gap_after = (e.start_at - other.end_at).total_seconds()
+            gap_before = (other.start_at - e.end_at).total_seconds()
+            too_close = (0 <= gap_after < min_gap_sec) or (0 <= gap_before < min_gap_sec)
+            if overlaps or too_close:
+                conflicting_works.append(e)
+                seen_days.add(e.start_at.date())
                 break
 
-    if not conflicting_ids:
-        return events, None
+    if not conflicting_works:
+        return events, None, 1
 
-    target_work = next(e for e in events if e.event_id in conflicting_ids)
-    day_base = target_work.start_at.replace(hour=0, minute=0, second=0, microsecond=0)
-    loc = target_work.location_id or "Store_Q1"
-    cands = [
-        WorkShiftCandidate(
-            shift_id="WORK_ORIG",
-            title=f"Ca ban đầu {target_work.start_at.strftime('%H:%M')}-{target_work.end_at.strftime('%H:%M')}",
-            start_at=target_work.start_at,
-            end_at=target_work.end_at,
-            location_id=loc,
-            priority=1,
+    conflicting_ids = {e.event_id for e in conflicting_works}
+    cands: list[WorkShiftCandidate] = []
+    for day_idx, target_work in enumerate(conflicting_works):
+        prefix = f"D{day_idx}_" if len(conflicting_works) > 1 else ""
+        day_base = target_work.start_at.replace(hour=0, minute=0, second=0, microsecond=0)
+        loc = target_work.location_id or "Store_Q1"
+        cands.append(
+            WorkShiftCandidate(
+                shift_id=f"{prefix}WORK_ORIG",
+                title=f"Ca ban đầu {target_work.start_at.strftime('%H:%M')}-{target_work.end_at.strftime('%H:%M')}",
+                start_at=target_work.start_at,
+                end_at=target_work.end_at,
+                location_id=loc,
+                priority=1,
+            )
         )
-    ]
-    if include_alt:
-        dur = max(timedelta(hours=2), target_work.end_at - target_work.start_at)
-        for idx, (hh, mm, sid) in enumerate(
-            [(8, 0, "WORK_0800"), (13, 0, "WORK_1300"), (14, 0, "WORK_1400"), (18, 0, "WORK_1800")], start=2
-        ):
-            st = day_base.replace(hour=hh, minute=mm)
-            en = st + dur
-            if st != target_work.start_at:
-                cands.append(
-                    WorkShiftCandidate(
-                        shift_id=sid,
-                        title=f"Ca đề xuất {st.strftime('%H:%M')}-{en.strftime('%H:%M')}",
-                        start_at=st,
-                        end_at=en,
-                        location_id=loc,
-                        priority=idx,
+        if include_alt:
+            dur = max(timedelta(hours=2), target_work.end_at - target_work.start_at)
+            for idx, (hh, mm, sid) in enumerate(
+                [(8, 0, "WORK_0800"), (13, 0, "WORK_1300"), (14, 0, "WORK_1400"), (18, 0, "WORK_1800")], start=2
+            ):
+                st = day_base.replace(hour=hh, minute=mm)
+                en = st + dur
+                if st != target_work.start_at:
+                    cands.append(
+                        WorkShiftCandidate(
+                            shift_id=f"{prefix}{sid}",
+                            title=f"Ca đề xuất {st.strftime('%H:%M')}-{en.strftime('%H:%M')}",
+                            start_at=st,
+                            end_at=en,
+                            location_id=loc,
+                            priority=idx,
+                        )
                     )
-                )
 
     adjusted_events = [
         e.model_copy(update={"is_fixed": False})
@@ -142,7 +149,7 @@ def _build_dynamic_candidates(
         else (e.model_copy(update={"is_fixed": True}) if e.event_type == "work" else e)
         for e in events
     ]
-    return adjusted_events, cands
+    return adjusted_events, cands, len(conflicting_works)
 
 
 def _default_candidates(include_alt: bool, monday: date | None = None) -> list[WorkShiftCandidate]:
@@ -277,7 +284,10 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
     )
 
     if _is_conversational_query(raw) and not is_travel_followup:
-        saved = ScheduleRepository().list_student_events(req.student_id)
+        try:
+            saved = ScheduleRepository().list_student_events(req.student_id)
+        except Exception:
+            saved = []
         context_events: list[ScheduleEvent] = list(saved)
         for raw_ev in req.saved_events:
             try:
@@ -340,16 +350,23 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
     if is_travel_followup:
         parsed = []
     elif raw.lower().startswith("event_id,"):
-        reader = csv.DictReader(io.StringIO(raw))
-        for row in reader:
-            cleaned = {k: (None if v == "" else v) for k, v in row.items()}
-            if "difficulty" in cleaned and cleaned["difficulty"] is not None:
-                cleaned["difficulty"] = int(cleaned["difficulty"])
-            if "priority" in cleaned and cleaned["priority"] is not None:
-                cleaned["priority"] = int(cleaned["priority"])
-            if "is_fixed" in cleaned and isinstance(cleaned["is_fixed"], str):
-                cleaned["is_fixed"] = cleaned["is_fixed"].lower() == "true"
-            parsed.append(ScheduleEvent.model_validate(cleaned))
+        try:
+            reader = csv.DictReader(io.StringIO(raw))
+            for row in reader:
+                cleaned = {k: (None if v == "" else v) for k, v in row.items() if k is not None}
+                if "difficulty" in cleaned and cleaned["difficulty"] is not None:
+                    cleaned["difficulty"] = int(cleaned["difficulty"])
+                if "priority" in cleaned and cleaned["priority"] is not None:
+                    cleaned["priority"] = int(cleaned["priority"])
+                if "is_fixed" in cleaned and isinstance(cleaned["is_fixed"], str):
+                    cleaned["is_fixed"] = cleaned["is_fixed"].lower() == "true"
+                parsed.append(ScheduleEvent.model_validate(cleaned))
+        except Exception:
+            return {
+                "is_chat": True,
+                "student_id": req.student_id,
+                "explanation_vi": "Tệp CSV chưa đúng định dạng cột hoặc mốc thời gian ISO-8601 có múi giờ (+07:00). Bạn kiểm tra lại tệp CSV rồi tải lên lại nhé.",
+            }
         backend = _get_qwen() if req.use_gpu else None
     else:
         weekday_vi = _WEEKDAY_VI[today.weekday()]
@@ -408,7 +425,7 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
         seen_eids.add(ev.event_id)
         merged_events.append(ev)
 
-    solver_events, dynamic_cands = _build_dynamic_candidates(
+    solver_events, dynamic_cands, target_shifts = _build_dynamic_candidates(
         merged_events, req.include_alt, travel_minutes=effective_travel
     )
 
@@ -418,13 +435,13 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
         student_id=req.student_id,
         events=solver_events,
         available_shifts=dynamic_cands,
-        target_shifts=1,
+        target_shifts=target_shifts,
     )
     is_advisory = any(
         kw in raw.lower()
         for kw in ("có nên", "nên không", "nên ko", "ổn không", "ổn ko", "được không", "đc không", "quá tải không", "quá tải ko", "?")
     )
-    if is_advisory and backend is not None and hasattr(backend, "generate_text"):
+    if is_advisory and not resp.has_unresolved_conflict and backend is not None and hasattr(backend, "generate_text"):
         ev_summary = "; ".join(
             f"{e.title} ({e.start_at.strftime('%d/%m %H:%M')}-{e.end_at.strftime('%H:%M')}, {e.location_id or 'chưa rõ địa điểm'})"
             for e in resp.proposed_events
@@ -465,24 +482,31 @@ def analyze_image(
         from fastapi import HTTPException
 
         raise HTTPException(status_code=400, detail="Unsupported image format. Use PNG or JPG.")
-    content = file.file.read()
-    if len(content) > 5 * 1024 * 1024:
+    max_bytes = 5 * 1024 * 1024
+    content = file.file.read(max_bytes + 1)
+    if len(content) > max_bytes:
         from fastapi import HTTPException
 
-        raise HTTPException(status_code=413, detail="Image exceeds 5 MB limit.")
+        raise HTTPException(status_code=413, detail="Ảnh vượt quá giới hạn 5 MB.")
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
         tmp.write(content)
         tmp_path = Path(tmp.name)
     try:
         if use_gpu:
-            vis_res = _get_vision().parse_image(
-                tmp_path,
-                target_person=target_person,
-                student_id=student_id,
-                base_date=monday.isoformat(),
-            )
-            parsed = vis_res.events
-            backend = _get_qwen()
+            try:
+                vis_res = _get_vision().parse_image(
+                    tmp_path,
+                    target_person=target_person,
+                    student_id=student_id,
+                    base_date=monday.isoformat(),
+                )
+                parsed = vis_res.events
+            except Exception:
+                return {
+                    "is_chat": True,
+                    "student_id": student_id,
+                    "explanation_vi": "Mình chưa đọc rõ được các khung giờ trong ảnh này. Bạn vui lòng chọn ảnh rõ nét hơn hoặc nhắn trực tiếp lịch học và ca làm nhé.",
+                }
         else:
             parsed = parse_schedule_text(
                 f"{student_id}: ca làm 13:00-17:00 tại Store_Q1",
@@ -490,11 +514,17 @@ def analyze_image(
                 base_date=monday.isoformat(),
                 reference_date=today,
             )
-            backend = None
     finally:
         tmp_path.unlink(missing_ok=True)
 
-    solver_events, dynamic_cands = _build_dynamic_candidates(
+    if not parsed:
+        return {
+            "is_chat": True,
+            "student_id": student_id,
+            "explanation_vi": "Mình không tìm thấy khung giờ học hay ca làm nào trong ảnh này. Bạn thử gửi ảnh rõ hơn hoặc nhắn lịch bằng chữ nhé.",
+        }
+
+    solver_events, dynamic_cands, target_shifts = _build_dynamic_candidates(
         parsed, include_alt, travel_minutes=travel_minutes
     )
 
@@ -504,7 +534,7 @@ def analyze_image(
         student_id=student_id,
         events=solver_events,
         available_shifts=dynamic_cands,
-        target_shifts=1,
+        target_shifts=target_shifts,
     )
     return _serialize_response(parsed, resp)
 
