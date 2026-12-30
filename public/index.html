@@ -22,7 +22,11 @@
     body.light .text-amber-300, body.light .text-amber-400 { color: #d97706 !important; }
     body.light .cal-study { background-color: #e0f2fe !important; border-color: #38bdf8 !important; color: #0c4a6e !important; }
     body.light .cal-work { background-color: #d1fae5 !important; border-color: #34d399 !important; color: #064e3b !important; }
+    body.light .cal-month-cell { background-color: #ffffff !important; border-color: #e2e8f0 !important; }
+    body.light .cal-month-cell:hover { background-color: #f1f5f9 !important; }
+    body.light .cal-month-outside { background-color: #f8fafc !important; }
     body.light button.bg-sky-600, body.light button.bg-emerald-600 { color: #ffffff !important; }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
   </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col">
@@ -57,11 +61,17 @@
 
       <form id="chatForm" class="p-3 border-t border-slate-800 bg-slate-900 space-y-2">
         <div class="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-          <label class="cursor-pointer inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700 text-slate-200">
+          <label class="cursor-pointer inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg border border-slate-700 text-slate-200 transition">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/></svg>
             <span>Đính kèm tệp</span>
             <input id="fileInput" type="file" accept=".png,.jpg,.jpeg,.csv,.txt" class="hidden" />
           </label>
+          <div class="inline-flex items-center gap-1.5 bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-700 text-slate-200">
+            <label for="travelMinutesInput" class="text-xs text-slate-300 whitespace-nowrap">Thời gian di chuyển</label>
+            <input id="travelMinutesInput" type="number" min="0" max="240" step="5" placeholder="Nhập phút"
+              class="w-20 rounded bg-slate-900 border border-slate-700 px-2 py-0.5 text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500" />
+            <span class="text-xs text-slate-400">phút</span>
+          </div>
         </div>
         <div class="flex gap-2 items-end">
           <textarea id="textInput" rows="2" placeholder="Nhập lịch học hoặc ca làm..."
@@ -74,19 +84,35 @@
     <!-- Results Column -->
     <section class="lg:col-span-6 space-y-4">
       <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
           <div class="inline-flex rounded-xl bg-slate-800 p-1 text-xs font-medium">
-            <button type="button" data-cal-tab="proposed" class="cal-tab px-3 py-1.5 rounded-lg bg-emerald-600 text-white transition">Lịch đề xuất</button>
-            <button type="button" data-cal-tab="before" class="cal-tab px-3 py-1.5 rounded-lg text-slate-300 hover:text-slate-100 transition">Lịch hiện tại</button>
-            <button type="button" data-cal-tab="saved" class="cal-tab px-3 py-1.5 rounded-lg text-slate-300 hover:text-slate-100 transition">Lịch đã lưu</button>
+            <button type="button" data-cal-tab="proposed" class="cal-tab cursor-pointer px-3 py-1.5 rounded-lg bg-emerald-600 text-white transition">Lịch đề xuất</button>
+            <button type="button" data-cal-tab="before" class="cal-tab cursor-pointer px-3 py-1.5 rounded-lg text-slate-300 hover:text-slate-100 transition">Lịch hiện tại</button>
+            <button type="button" data-cal-tab="saved" class="cal-tab cursor-pointer px-3 py-1.5 rounded-lg text-slate-300 hover:text-slate-100 transition">Lịch đã lưu</button>
+          </div>
+          <div class="inline-flex rounded-xl bg-slate-800 p-1 text-xs font-medium">
+            <button type="button" data-cal-view="week" class="cal-view-btn cursor-pointer px-2.5 py-1 rounded-lg bg-sky-600 text-white transition">Tuần</button>
+            <button type="button" data-cal-view="month" class="cal-view-btn cursor-pointer px-2.5 py-1 rounded-lg text-slate-300 hover:text-slate-100 transition">Tháng</button>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3 text-xs">
+          <div class="flex items-center gap-1.5">
+            <button id="calPrevBtn" type="button" aria-label="Kỳ trước" class="cursor-pointer rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 p-1.5 text-slate-200 transition">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
+            </button>
+            <button id="calTodayBtn" type="button" class="cursor-pointer rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 py-1 text-xs font-medium text-slate-200 transition">Hôm nay</button>
+            <button id="calNextBtn" type="button" aria-label="Kỳ sau" class="cursor-pointer rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 p-1.5 text-slate-200 transition">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+            </button>
+            <span id="calPeriodTitle" class="ml-1.5 font-semibold text-slate-200"></span>
           </div>
           <div class="flex items-center gap-3 text-[11px] text-slate-400">
             <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-sky-500 inline-block"></span>Học</span>
             <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block"></span>Làm việc</span>
-            <button id="clearSavedBtn" type="button" class="text-rose-400 hover:text-rose-300 ml-1">Xóa lịch đã lưu</button>
+            <button id="clearSavedBtn" type="button" class="cursor-pointer text-rose-400 hover:text-rose-300 ml-1">Xóa lịch đã lưu</button>
           </div>
         </div>
-        <div id="calendarView" class="text-xs text-slate-400 overflow-x-auto">Chưa có dữ liệu.</div>
+        <div id="calendarView" class="text-xs text-slate-400 overflow-x-auto"></div>
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -111,11 +137,46 @@
     const backendInput = document.getElementById('backendUrl');
     const connStatus = document.getElementById('connStatus');
     const chatBox = document.getElementById('chatBox');
+    const travelMinutesInput = document.getElementById('travelMinutesInput');
     let lastBefore = [];
     let lastProposed = [];
     let activeCalTab = 'proposed';
+    let activeCalView = 'week';
+    let calCursorDate = new Date();
+    calCursorDate.setHours(0, 0, 0, 0);
     let shapChartInstance = null;
     const chatHistory = [];
+
+    function toLocalIsoDate(d) {
+      const yy = d.getFullYear();
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      return `${yy}-${mm}-${dd}`;
+    }
+
+    function getMondayOf(dateObj) {
+      const monday = new Date(dateObj);
+      const dow = monday.getDay();
+      monday.setDate(monday.getDate() - (dow === 0 ? 6 : dow - 1));
+      monday.setHours(0, 0, 0, 0);
+      return monday;
+    }
+
+    function getUserTravelMinutes() {
+      const raw = travelMinutesInput.value.trim();
+      if (raw === '') return null;
+      const num = Number(raw);
+      return Number.isFinite(num) && num >= 0 ? Math.min(240, num) : null;
+    }
+
+    function syncCalViewButtons() {
+      document.querySelectorAll('.cal-view-btn').forEach(b => {
+        const active = b.dataset.calView === activeCalView;
+        b.className = active
+          ? 'cal-view-btn cursor-pointer px-2.5 py-1 rounded-lg bg-sky-600 text-white transition'
+          : 'cal-view-btn cursor-pointer px-2.5 py-1 rounded-lg text-slate-300 hover:text-slate-100 transition';
+      });
+    }
 
     function renderActiveCalendar() {
       const dataMap = {
@@ -123,17 +184,12 @@
         before: lastBefore,
         saved: getSavedSchedule(),
       };
-      const emptyMap = {
-        proposed: 'Chưa có dữ liệu.',
-        before: 'Chưa có dữ liệu.',
-        saved: 'Chưa có lịch nào được lưu.',
-      };
       const items = dataMap[activeCalTab] || [];
-      if (!items.length) {
-        document.getElementById('calendarView').textContent = emptyMap[activeCalTab];
-        return;
+      if (activeCalView === 'month') {
+        renderMonthCalendar('calendarView', items);
+      } else {
+        renderWeekCalendar('calendarView', items);
       }
-      renderEvents('calendarView', items);
     }
 
     document.querySelectorAll('.cal-tab').forEach(btn => {
@@ -142,12 +198,42 @@
         document.querySelectorAll('.cal-tab').forEach(b => {
           const active = b.dataset.calTab === activeCalTab;
           b.className = active
-            ? 'cal-tab px-3 py-1.5 rounded-lg bg-emerald-600 text-white transition'
-            : 'cal-tab px-3 py-1.5 rounded-lg text-slate-300 hover:text-slate-100 transition';
+            ? 'cal-tab cursor-pointer px-3 py-1.5 rounded-lg bg-emerald-600 text-white transition'
+            : 'cal-tab cursor-pointer px-3 py-1.5 rounded-lg text-slate-300 hover:text-slate-100 transition';
         });
         renderActiveCalendar();
       };
     });
+
+    document.querySelectorAll('.cal-view-btn').forEach(btn => {
+      btn.onclick = () => {
+        activeCalView = btn.dataset.calView;
+        syncCalViewButtons();
+        renderActiveCalendar();
+      };
+    });
+
+    document.getElementById('calPrevBtn').onclick = () => {
+      if (activeCalView === 'month') {
+        calCursorDate = new Date(calCursorDate.getFullYear(), calCursorDate.getMonth() - 1, 1);
+      } else {
+        calCursorDate = new Date(calCursorDate.getFullYear(), calCursorDate.getMonth(), calCursorDate.getDate() - 7);
+      }
+      renderActiveCalendar();
+    };
+    document.getElementById('calNextBtn').onclick = () => {
+      if (activeCalView === 'month') {
+        calCursorDate = new Date(calCursorDate.getFullYear(), calCursorDate.getMonth() + 1, 1);
+      } else {
+        calCursorDate = new Date(calCursorDate.getFullYear(), calCursorDate.getMonth(), calCursorDate.getDate() + 7);
+      }
+      renderActiveCalendar();
+    };
+    document.getElementById('calTodayBtn').onclick = () => {
+      calCursorDate = new Date();
+      calCursorDate.setHours(0, 0, 0, 0);
+      renderActiveCalendar();
+    };
 
     const themeBtn = document.getElementById('themeToggle');
     const themeLabel = document.getElementById('themeLabel');
@@ -270,40 +356,38 @@
       return `${dayNames[d.getDay()]} · ${dd}/${mm}`;
     }
 
-    function renderEvents(elId, events) {
+    function renderWeekCalendar(elId, events) {
       const el = document.getElementById(elId);
-      if (!events || !events.length) { el.textContent = 'Không có sự kiện.'; return; }
+      const list = events || [];
+      const monday = getMondayOf(calCursorDate);
+      const sunday = new Date(monday);
+      sunday.setDate(monday.getDate() + 6);
+      const todayIso = toLocalIsoDate(new Date());
 
-      const validDates = events
-        .map(e => new Date(e.start_at))
-        .filter(d => !Number.isNaN(d.getTime()))
-        .sort((a, b) => a - b);
-      const anchor = validDates[0] || new Date('2026-12-07T00:00:00+07:00');
-      const monday = new Date(anchor);
-      const dow = monday.getDay();
-      monday.setDate(monday.getDate() - (dow === 0 ? 6 : dow - 1));
-      monday.setHours(0, 0, 0, 0);
+      const fmtDM = d => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+      document.getElementById('calPeriodTitle').textContent = `${fmtDM(monday)} – ${fmtDM(sunday)}/${sunday.getFullYear()}`;
 
       const dayLabels = ['Th 2', 'Th 3', 'Th 4', 'Th 5', 'Th 6', 'Th 7', 'CN'];
       const days = Array.from({ length: 7 }, (_, i) => {
         const d = new Date(monday);
         d.setDate(monday.getDate() + i);
-        const dd = String(d.getDate()).padStart(2, '0');
-        const mm = String(d.getMonth() + 1).padStart(2, '0');
-        return { label: dayLabels[i], dayNum: d.getDate(), badge: `${dd}/${mm}` };
+        const iso = toLocalIsoDate(d);
+        return { label: dayLabels[i], dayNum: d.getDate(), badge: fmtDM(d), iso, isToday: iso === todayIso };
       });
+      const dayIdxByIso = Object.fromEntries(days.map((d, i) => [d.iso, i]));
 
       const byDay = Array.from({ length: 7 }, () => []);
       let minMin = 7 * 60;
       let maxMin = 22 * 60;
-      events.forEach(e => {
+      list.forEach(e => {
         const s = new Date(e.start_at);
         const en = new Date(e.end_at);
         if (Number.isNaN(s.getTime()) || Number.isNaN(en.getTime())) return;
-        const dIdx = (s.getDay() + 6) % 7;
+        const dIdx = dayIdxByIso[toLocalIsoDate(s)];
+        if (dIdx === undefined) return;
         const sMin = s.getHours() * 60 + s.getMinutes();
         let eMin = en.getHours() * 60 + en.getMinutes();
-        if (en.getDate() !== s.getDate() || eMin <= sMin) eMin = 23 * 60;
+        if (toLocalIsoDate(en) !== toLocalIsoDate(s) || eMin <= sMin) eMin = 23 * 60;
         minMin = Math.min(minMin, sMin);
         maxMin = Math.max(maxMin, eMin);
         byDay[dIdx].push({ ev: e, sMin, eMin });
@@ -314,19 +398,24 @@
       const PX_PER_HOUR = 24;
       const TOTAL_HEIGHT = Math.max(240, (END_HOUR - START_HOUR) * PX_PER_HOUR);
 
-      byDay.forEach(list => list.forEach(item => {
+      byDay.forEach(dayList => dayList.forEach(item => {
         item.sMin = Math.max(START_HOUR * 60, Math.min(END_HOUR * 60 - 20, item.sMin));
         item.eMin = Math.min(END_HOUR * 60, Math.max(item.sMin + 24, item.eMin));
       }));
+
+      const now = new Date();
+      const nowMin = now.getHours() * 60 + now.getMinutes();
+      const nowInRange = nowMin >= START_HOUR * 60 && nowMin <= END_HOUR * 60;
+      const nowTop = ((nowMin - START_HOUR * 60) / 60) * PX_PER_HOUR;
 
       const headerHtml = `
         <div class="grid grid-cols-[46px_repeat(7,minmax(76px,1fr))] gap-1.5 mb-2 text-center items-end">
           <div></div>
           ${days.map(d => `
             <div class="flex flex-col items-center gap-0.5">
-              <span class="text-[11px] font-medium text-slate-400">${d.label}</span>
-              <span class="text-sm font-bold text-slate-100 leading-tight">${d.dayNum}</span>
-              <span class="px-2 py-0.5 rounded-full bg-lime-600 text-white text-[10px] font-semibold">${d.badge}</span>
+              <span class="text-[11px] font-medium ${d.isToday ? 'text-sky-400' : 'text-slate-400'}">${d.label}</span>
+              <span class="text-sm font-bold leading-tight ${d.isToday ? 'w-7 h-7 rounded-full bg-sky-600 text-white inline-flex items-center justify-center' : 'text-slate-100'}">${d.dayNum}</span>
+              <span class="px-2 py-0.5 rounded-full ${d.isToday ? 'bg-sky-600' : 'bg-lime-600'} text-white text-[10px] font-semibold">${d.badge}</span>
             </div>
           `).join('')}
         </div>`;
@@ -342,7 +431,7 @@
         return `<div class="absolute right-2 text-[10px] text-slate-400 leading-none -translate-y-1/2" style="top:${top}px">${String(h).padStart(2, '0')}:00</div>`;
       }).join('');
 
-      const colsHtml = byDay.map(dayItems => {
+      const colsHtml = byDay.map((dayItems, colIdx) => {
         dayItems.sort((a, b) => a.sMin - b.sMin);
         const cards = dayItems.map((item, idx) => {
           const prev = idx > 0 ? dayItems[idx - 1] : null;
@@ -360,14 +449,17 @@
           const cls = e.event_type === 'work'
             ? 'cal-work bg-emerald-900/75 border-emerald-500/60 text-emerald-100 shadow-sm'
             : 'cal-study bg-sky-900/75 border-sky-500/60 text-sky-100 shadow-sm';
-          const tip = `${e.title} (${e.start_at.slice(11, 16)}–${e.end_at.slice(11, 16)})${loc ? ' · ' + loc : ''}`;
+          const tip = `${e.title} · ${e.start_at.slice(11, 16)}–${e.end_at.slice(11, 16)}${loc ? ' · ' + loc : ''}`;
           return `<div class="absolute rounded-lg border px-1.5 py-0.5 text-[10px] leading-tight overflow-hidden ${cls}" style="top:${top}px;height:${height}px;${posStyle}" title="${escapeHtml(tip)}">
             <div class="font-semibold truncate">${escapeHtml(e.title)}</div>
             <div class="opacity-90 whitespace-nowrap">${escapeHtml(e.start_at.slice(11, 16))}–${escapeHtml(e.end_at.slice(11, 16))}</div>
             ${height >= 40 && loc ? `<div class="opacity-75 truncate">${escapeHtml(loc)}</div>` : ''}
           </div>`;
         }).join('');
-        return `<div class="relative rounded-xl bg-slate-950/50 border border-slate-800 overflow-hidden" style="height:${TOTAL_HEIGHT}px">${hourLines}${cards}</div>`;
+        const nowMarker = (days[colIdx].isToday && nowInRange)
+          ? `<div class="absolute left-0 right-0 z-10 pointer-events-none flex items-center" style="top:${nowTop}px"><span class="w-2 h-2 rounded-full bg-rose-500 -ml-1"></span><span class="flex-1 h-[1.5px] bg-rose-500"></span></div>`
+          : '';
+        return `<div class="relative rounded-xl bg-slate-950/50 border ${days[colIdx].isToday ? 'border-sky-500/60' : 'border-slate-800'} overflow-hidden" style="height:${TOTAL_HEIGHT}px">${hourLines}${cards}${nowMarker}</div>`;
       }).join('');
 
       const bodyHtml = `
@@ -379,6 +471,80 @@
       el.innerHTML = `<div class="min-w-[640px]">${headerHtml}${bodyHtml}</div>`;
     }
 
+    function renderMonthCalendar(elId, events) {
+      const el = document.getElementById(elId);
+      const list = events || [];
+      const year = calCursorDate.getFullYear();
+      const month = calCursorDate.getMonth();
+      document.getElementById('calPeriodTitle').textContent = `Tháng ${month + 1}, ${year}`;
+
+      const firstOfMonth = new Date(year, month, 1);
+      const lastOfMonth = new Date(year, month + 1, 0);
+      const gridStart = getMondayOf(firstOfMonth);
+      const lastDow = lastOfMonth.getDay();
+      const gridEnd = new Date(lastOfMonth);
+      gridEnd.setDate(lastOfMonth.getDate() + (lastDow === 0 ? 0 : 7 - lastDow));
+
+      const eventsByDate = {};
+      list.forEach(e => {
+        const s = new Date(e.start_at);
+        if (Number.isNaN(s.getTime())) return;
+        const iso = toLocalIsoDate(s);
+        if (!eventsByDate[iso]) eventsByDate[iso] = [];
+        eventsByDate[iso].push(e);
+      });
+      Object.values(eventsByDate).forEach(arr => arr.sort((a, b) => new Date(a.start_at) - new Date(b.start_at)));
+
+      const todayIso = toLocalIsoDate(new Date());
+      const dayLabels = ['Th 2', 'Th 3', 'Th 4', 'Th 5', 'Th 6', 'Th 7', 'CN'];
+      const cells = [];
+      for (let d = new Date(gridStart); d <= gridEnd; d.setDate(d.getDate() + 1)) {
+        const cur = new Date(d);
+        const iso = toLocalIsoDate(cur);
+        const inMonth = cur.getMonth() === month;
+        const isToday = iso === todayIso;
+        const dayEvents = eventsByDate[iso] || [];
+        const visible = dayEvents.slice(0, 3);
+        const extra = dayEvents.length - visible.length;
+        const pills = visible.map(e => {
+          const loc = (!e.location_id || e.location_id === 'null') ? '' : e.location_id;
+          const cls = e.event_type === 'work'
+            ? 'cal-work bg-emerald-900/75 border-emerald-500/60 text-emerald-100'
+            : 'cal-study bg-sky-900/75 border-sky-500/60 text-sky-100';
+          const tip = `${e.title} · ${e.start_at.slice(11, 16)}–${e.end_at.slice(11, 16)}${loc ? ' · ' + loc : ''}`;
+          return `<div class="rounded border px-1 py-0.5 text-[10px] leading-tight truncate ${cls}" title="${escapeHtml(tip)}">${escapeHtml(e.start_at.slice(11, 16))} ${escapeHtml(e.title)}</div>`;
+        }).join('');
+        const extraHtml = extra > 0 ? `<div class="text-[10px] text-slate-400 font-medium px-1">+${extra} sự kiện</div>` : '';
+        cells.push(`
+          <button type="button" data-month-day="${iso}" class="cal-month-cell ${inMonth ? '' : 'cal-month-outside opacity-45'} cursor-pointer text-left align-top rounded-xl bg-slate-950/50 hover:bg-slate-800/70 border ${isToday ? 'border-sky-500 ring-1 ring-sky-500/50' : 'border-slate-800'} p-1.5 min-h-[82px] flex flex-col gap-1 transition">
+            <span class="text-[11px] font-semibold ${isToday ? 'w-5 h-5 rounded-full bg-sky-600 text-white inline-flex items-center justify-center' : 'text-slate-200'}">${cur.getDate()}</span>
+            <div class="space-y-0.5 w-full overflow-hidden">${pills}${extraHtml}</div>
+          </button>
+        `);
+      }
+
+      el.innerHTML = `
+        <div class="min-w-[600px]">
+          <div class="grid grid-cols-7 gap-1.5 mb-1.5 text-center">
+            ${dayLabels.map(lbl => `<div class="text-[11px] font-semibold text-slate-400 py-1">${lbl}</div>`).join('')}
+          </div>
+          <div class="grid grid-cols-7 gap-1.5">${cells.join('')}</div>
+        </div>`;
+
+      el.querySelectorAll('[data-month-day]').forEach(btn => {
+        btn.onclick = () => {
+          const [y, m, d] = btn.dataset.monthDay.split('-').map(Number);
+          calCursorDate = new Date(y, m - 1, d);
+          activeCalView = 'week';
+          syncCalViewButtons();
+          renderActiveCalendar();
+        };
+      });
+    }
+
+    renderActiveCalendar();
+    setInterval(() => { if (activeCalView === 'week') renderActiveCalendar(); }, 60000);
+
     const CONCLUSION_VI = {
       HardConflict: 'Trùng lịch',
       ShortGapWarning: 'Thiếu thời gian nghỉ',
@@ -387,6 +553,7 @@
       AccumulatedLoadWarning: 'Quá tải tích lũy',
       RequireRescheduling: 'Cần sắp xếp lại lịch',
       MissingLocationClarification: 'Thiếu địa điểm',
+      MissingTravelTimeClarification: 'Thiếu thời gian di chuyển',
     };
     const FEATURE_VI = {
       study_hours_week: 'Tổng giờ học',
@@ -417,6 +584,24 @@
       if (data.is_chat) return;
       lastBefore = data.before_events || [];
       lastProposed = data.proposed_events || [];
+      if (lastProposed.length) {
+        const firstDt = new Date(lastProposed[0].start_at);
+        if (!Number.isNaN(firstDt.getTime())) {
+          const curMon = getMondayOf(calCursorDate);
+          const curSun = new Date(curMon);
+          curSun.setDate(curMon.getDate() + 6);
+          const anyInView = lastProposed.some(e => {
+            const dt = new Date(e.start_at);
+            if (Number.isNaN(dt.getTime())) return false;
+            return activeCalView === 'month'
+              ? (dt.getFullYear() === calCursorDate.getFullYear() && dt.getMonth() === calCursorDate.getMonth())
+              : (dt >= curMon && dt <= new Date(curSun.getFullYear(), curSun.getMonth(), curSun.getDate(), 23, 59, 59));
+          });
+          if (!anyInView) {
+            calCursorDate = new Date(firstDt.getFullYear(), firstDt.getMonth(), firstDt.getDate());
+          }
+        }
+      }
       renderActiveCalendar();
       document.getElementById('confirmBtn').disabled = lastProposed.length === 0;
       document.getElementById('confirmMsg').textContent = 'Kiểm tra lại lịch đề xuất trước khi lưu.';
@@ -470,6 +655,8 @@
               use_gpu: true,
               history: historyPayload,
               saved_events: combinedContext,
+              travel_minutes: getUserTravelMinutes(),
+              client_today: toLocalIsoDate(new Date()),
             }),
             signal: AbortSignal.timeout(60000),
           });
@@ -529,6 +716,9 @@
           fd.append('student_id', 'SV001');
           fd.append('include_alt', 'true');
           fd.append('use_gpu', 'true');
+          fd.append('client_today', toLocalIsoDate(new Date()));
+          const userTravel = getUserTravelMinutes();
+          if (userTravel !== null) fd.append('travel_minutes', String(userTravel));
           const res = await fetch(`${url}/api/analyze-image`, {
             method: 'POST',
             headers: { 'ngrok-skip-browser-warning': 'true' },

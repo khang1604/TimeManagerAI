@@ -95,3 +95,12 @@ def test_tc08_overnight_shift_and_semantic_network() -> None:
     assert "ValidOvernightShift" in preds
     net = build_semantic_network("SV001", [w], travel_lookup=TRAVEL)
     assert net.has_edge("SV001", "W_NIGHT")
+
+
+def test_tc09_missing_travel_time_requests_clarification() -> None:
+    """TC09: Two consecutive events at different locations without user travel time emit MissingTravelTimeClarification."""
+    s = _ev("S1", "study", 8, 0, 10, 0, diff=2, loc="Campus")
+    w = _ev("W1", "work", 10, 10, 14, 10, loc="Store_Q1")
+    _, preds = run_forward_chaining([s, w], travel_lookup={})
+    assert "MissingTravelTimeClarification" in preds
+    assert "TravelConflict" not in preds

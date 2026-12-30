@@ -5,7 +5,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 import os
 import tempfile
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -16,10 +16,35 @@ from pydantic import BaseModel
 from src.agent.controller import TimeManagerController
 from src.database.repository import ScheduleRepository
 from src.perception.schemas import ScheduleEvent, WorkShiftCandidate
-from src.perception.text_parser import QwenTextBackend, parse_schedule_text
+from src.perception.text_parser import (
+    QwenTextBackend,
+    current_week_monday,
+    extract_user_travel_minutes,
+    parse_schedule_text,
+)
 from src.perception.vision_parser import OcrQwenAdapter
 
 TZ_VN = timezone(timedelta(hours=7))
+_WEEKDAY_VI = ("Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật")
+
+
+def _resolve_client_dates(client_today: str | None) -> tuple[date, date]:
+    """Resolve real current local date (UTC+7) and its week's Monday."""
+    today = datetime.now(TZ_VN).date()
+    if client_today:
+        try:
+            today = date.fromisoformat(client_today.strip()[:10])
+        except ValueError:
+            pass
+    return today, current_week_monday(today)
+
+
+def _build_user_travel_lookup(travel_minutes: float | None) -> dict[tuple[str, str], float]:
+    """Build wildcard travel lookup strictly from user-supplied minutes (no estimation)."""
+    if travel_minutes is None:
+        return {}
+    val = max(0.0, min(240.0, float(travel_minutes)))
+    return {("*", "*"): val}
 
 
 @asynccontextmanager
@@ -57,11 +82,12 @@ def _get_vision() -> OcrQwenAdapter:
 
 
 def _build_dynamic_candidates(
-    events: list[ScheduleEvent], include_alt: bool
+    events: list[ScheduleEvent],
+    include_alt: bool,
+    travel_minutes: float | None = None,
 ) -> tuple[list[ScheduleEvent], list[WorkShiftCandidate] | None]:
     """Build same-day, same-location alternative shifts when a daytime work shift conflicts."""
-    from datetime import timedelta
-
+    min_gap_sec = ((travel_minutes or 0.0) + 45.0) * 60.0
     conflicting_ids: set[str] = set()
     for e in events:
         if e.event_type != "work" or e.start_at.hour >= 17:
@@ -71,7 +97,7 @@ def _build_dynamic_candidates(
                 continue
             overlaps = other.start_at < e.end_at and e.start_at < other.end_at
             gap_sec = (e.start_at - other.end_at).total_seconds()
-            if overlaps or (0 <= gap_sec < 1800):
+            if overlaps or (0 <= gap_sec < min_gap_sec):
                 conflicting_ids.add(e.event_id)
                 break
 
@@ -119,13 +145,14 @@ def _build_dynamic_candidates(
     return adjusted_events, cands
 
 
-def _default_candidates(include_alt: bool) -> list[WorkShiftCandidate]:
+def _default_candidates(include_alt: bool, monday: date | None = None) -> list[WorkShiftCandidate]:
+    base_d = monday or current_week_monday()
     cands = [
         WorkShiftCandidate(
             shift_id="WORK_1130",
             title="Ca ban đầu 11:30-15:30",
-            start_at=datetime(2026, 12, 7, 11, 30, tzinfo=TZ_VN),
-            end_at=datetime(2026, 12, 7, 15, 30, tzinfo=TZ_VN),
+            start_at=datetime(base_d.year, base_d.month, base_d.day, 11, 30, tzinfo=TZ_VN),
+            end_at=datetime(base_d.year, base_d.month, base_d.day, 15, 30, tzinfo=TZ_VN),
             location_id="Store_Q1",
             priority=1,
         )
@@ -135,8 +162,8 @@ def _default_candidates(include_alt: bool) -> list[WorkShiftCandidate]:
             WorkShiftCandidate(
                 shift_id="WORK_1300",
                 title="Ca thay thế 13:00-17:00",
-                start_at=datetime(2026, 12, 7, 13, 0, tzinfo=TZ_VN),
-                end_at=datetime(2026, 12, 7, 17, 0, tzinfo=TZ_VN),
+                start_at=datetime(base_d.year, base_d.month, base_d.day, 13, 0, tzinfo=TZ_VN),
+                end_at=datetime(base_d.year, base_d.month, base_d.day, 17, 0, tzinfo=TZ_VN),
                 location_id="Store_Q1",
                 priority=2,
             )
@@ -151,6 +178,8 @@ class AnalyzeTextRequest(BaseModel):
     use_gpu: bool = True
     history: list[dict[str, str]] = []
     saved_events: list[dict[str, Any]] = []
+    travel_minutes: float | None = None
+    client_today: str | None = None
 
 
 class ConfirmRequest(BaseModel):
@@ -217,6 +246,10 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
 
     raw = req.text.lstrip("\ufeff").strip()
     backend = _get_qwen() if req.use_gpu else None
+    today, monday = _resolve_client_dates(req.client_today)
+    in_text_travel = extract_user_travel_minutes(raw)
+    effective_travel = in_text_travel if in_text_travel is not None else req.travel_minutes
+    travel_lookup = _build_user_travel_lookup(effective_travel)
 
     if _is_out_of_scope_query(raw):
         return {
@@ -229,7 +262,9 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
             ),
         }
 
-    if _is_conversational_query(raw):
+    is_travel_followup = _is_conversational_query(raw) and in_text_travel is not None and bool(req.saved_events)
+
+    if _is_conversational_query(raw) and not is_travel_followup:
         saved = ScheduleRepository().list_student_events(req.student_id)
         context_events: list[ScheduleEvent] = list(saved)
         for raw_ev in req.saved_events:
@@ -269,7 +304,9 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
 
     parsed: list[ScheduleEvent] = []
 
-    if raw.lower().startswith("event_id,"):
+    if is_travel_followup:
+        parsed = []
+    elif raw.lower().startswith("event_id,"):
         reader = csv.DictReader(io.StringIO(raw))
         for row in reader:
             cleaned = {k: (None if v == "" else v) for k, v in row.items()}
@@ -282,9 +319,12 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
             parsed.append(ScheduleEvent.model_validate(cleaned))
         backend = _get_qwen() if req.use_gpu else None
     else:
+        weekday_vi = _WEEKDAY_VI[today.weekday()]
         prompt = (
+            f"Hôm nay là {weekday_vi}, ngày {today.isoformat()} (Thứ 2 tuần này là {monday.isoformat()}). "
             "Trích xuất các sự kiện thực tế người dùng ĐANG CÓ thành JSON array ngắn gọn (KHÔNG trích xuất giả định trong câu hỏi như 'có nên làm ca tối ko'). "
             "Mỗi phần tử chỉ gồm các khóa: title, type ('study'|'work'), days (mảng số thứ trong tuần: 2..7, CN=8), "
+            "date (tùy chọn 'YYYY-MM-DD' nếu người dùng nêu ngày cụ thể như 'hôm nay', 'ngày mai', 'ngày 20/05', 'tuần sau'), "
             "start ('HH:MM' 24h), end ('HH:MM' 24h), diff (1-5 hoặc null), loc (tên địa điểm hoặc null), fixed (true|false). "
             "Quy ước khi thiếu số giờ cụ thể: 'sáng' -> start='07:30', 'chiều' -> start='13:00', 'tối' -> start='18:00' (KHÔNG dùng '00:00' cho buổi sáng). "
             "Đổi giờ 12h sang 24h chính xác (+12 cho chiều/tối, vd: '5h chiều' -> '17:00', '6h tối' -> '18:00', '9h tối' -> '21:00'). "
@@ -293,11 +333,23 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
         )
         if backend is not None:
             try:
-                parsed = parse_schedule_text(prompt, backend=backend, default_student_id=req.student_id)
+                parsed = parse_schedule_text(
+                    prompt,
+                    backend=backend,
+                    default_student_id=req.student_id,
+                    base_date=monday.isoformat(),
+                    reference_date=today,
+                )
             except Exception:
                 parsed = []
         if not parsed:
-            parsed = parse_schedule_text(raw, backend=None, default_student_id=req.student_id)
+            parsed = parse_schedule_text(
+                raw,
+                backend=None,
+                default_student_id=req.student_id,
+                base_date=monday.isoformat(),
+                reference_date=today,
+            )
 
     saved_objs: list[ScheduleEvent] = []
     for raw_saved in req.saved_events:
@@ -321,10 +373,12 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
         seen_eids.add(ev.event_id)
         merged_events.append(ev)
 
-    solver_events, dynamic_cands = _build_dynamic_candidates(merged_events, req.include_alt)
+    solver_events, dynamic_cands = _build_dynamic_candidates(
+        merged_events, req.include_alt, travel_minutes=effective_travel
+    )
 
     # Use deterministic Vietnamese explanation (fast, zero second-pass LLM latency)
-    controller = TimeManagerController(nlg_backend=None)
+    controller = TimeManagerController(travel_lookup=travel_lookup, nlg_backend=None)
     resp = controller.analyze_and_propose(
         student_id=req.student_id,
         events=solver_events,
@@ -362,8 +416,12 @@ def analyze_image(
     student_id: str = Form("SV001"),
     include_alt: bool = Form(True),
     use_gpu: bool = Form(True),
+    travel_minutes: float | None = Form(None),
+    client_today: str | None = Form(None),
 ) -> dict[str, Any]:
     """Analyze uploaded shift-table image via vision_parser Adapter."""
+    today, monday = _resolve_client_dates(client_today)
+    travel_lookup = _build_user_travel_lookup(travel_minutes)
     suffix = (Path(file.filename or "upload.png").suffix or ".png").lower()
     if suffix not in {".png", ".jpg", ".jpeg"}:
         from fastapi import HTTPException
@@ -379,19 +437,31 @@ def analyze_image(
         tmp_path = Path(tmp.name)
     try:
         if use_gpu:
-            vis_res = _get_vision().parse_image(tmp_path, target_person=target_person, student_id=student_id)
+            vis_res = _get_vision().parse_image(
+                tmp_path,
+                target_person=target_person,
+                student_id=student_id,
+                base_date=monday.isoformat(),
+            )
             parsed = vis_res.events
             backend = _get_qwen()
         else:
-            parsed = parse_schedule_text(f"{student_id}: ca làm 13:00-17:00 tại Store_Q1", backend=None)
+            parsed = parse_schedule_text(
+                f"{student_id}: ca làm 13:00-17:00 tại Store_Q1",
+                backend=None,
+                base_date=monday.isoformat(),
+                reference_date=today,
+            )
             backend = None
     finally:
         tmp_path.unlink(missing_ok=True)
 
-    solver_events, dynamic_cands = _build_dynamic_candidates(parsed, include_alt)
+    solver_events, dynamic_cands = _build_dynamic_candidates(
+        parsed, include_alt, travel_minutes=travel_minutes
+    )
 
     # Use deterministic Vietnamese explanation (fast, zero second-pass LLM latency)
-    controller = TimeManagerController(nlg_backend=None)
+    controller = TimeManagerController(travel_lookup=travel_lookup, nlg_backend=None)
     resp = controller.analyze_and_propose(
         student_id=student_id,
         events=solver_events,

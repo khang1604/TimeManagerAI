@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -15,6 +15,46 @@ from src.perception.schemas import ScheduleEvent
 
 TZ_VN = timezone(timedelta(hours=7))
 DEFAULT_MODEL_ID = "Qwen/Qwen3-4B-Instruct-2507"
+
+_TRAVEL_BEFORE_RE = re.compile(
+    r"(?:thời\s*gian\s*)?(?:di\s*chuyển|đi\s*lại|chạy\s*qua|đi\s*xe|đi\s*mất|cách(?:\s*nhau)?)"
+    r"[^\d\n]{0,20}?"
+    r"(?:(?P<h>\d{1,2})\s*(?:tiếng|giờ|h)\s*(?:(?P<hm>\d{1,2})\s*(?:phút|p)?|(?P<half>rưỡi))?|(?P<m>\d{1,3})\s*(?:phút|p\b))",
+    re.IGNORECASE,
+)
+_TRAVEL_AFTER_RE = re.compile(
+    r"(?:mất|tốn|khoảng|tầm|cần)\s*"
+    r"(?:(?P<h>\d{1,2})\s*(?:tiếng|giờ|h)\s*(?:(?P<hm>\d{1,2})\s*(?:phút|p)?|(?P<half>rưỡi))?|(?P<m>\d{1,3})\s*(?:phút|p\b))"
+    r"\s*(?:để\s*)?(?:di\s*chuyển|đi\s*lại|đi\s*xe|chạy\s*qua|đi\s*đường)",
+    re.IGNORECASE,
+)
+
+
+def current_week_monday(reference_date: date | None = None) -> date:
+    """Return Monday of the week containing reference_date (defaults to today in UTC+7)."""
+    ref = reference_date or datetime.now(TZ_VN).date()
+    return ref - timedelta(days=ref.weekday())
+
+
+def extract_user_travel_minutes(text: str) -> float | None:
+    """Extract user-supplied travel duration in minutes from Vietnamese text, or None."""
+    for pattern in (_TRAVEL_BEFORE_RE, _TRAVEL_AFTER_RE):
+        match = pattern.search(text)
+        if not match:
+            continue
+        if match.group("h"):
+            mins = int(match.group("h")) * 60
+            if match.group("hm"):
+                mins += int(match.group("hm"))
+            elif match.group("half"):
+                mins += 30
+        elif match.group("m"):
+            mins = int(match.group("m"))
+        else:
+            continue
+        if 0 <= mins <= 240:
+            return float(mins)
+    return None
 
 
 class TextLLMBackend(Protocol):
@@ -134,25 +174,41 @@ class RuleFallbackTextBackend:
     )
     _PERIOD_START = {"sáng": (7, 30), "trưa": (12, 0), "chiều": (13, 0), "tối": (18, 0)}
 
-    def __init__(self, default_date: str = "2026-12-07") -> None:
-        self.default_date = default_date
+    def __init__(self, default_date: str | None = None, reference_date: date | None = None) -> None:
+        self.reference_date = reference_date or datetime.now(TZ_VN).date()
+        self.default_date = default_date or current_week_monday(self.reference_date).isoformat()
 
-    def _detect_days(self, segment: str) -> list[int]:
+    def _detect_target_dates(self, segment: str, base_day: datetime) -> list[datetime]:
         lower = segment.lower()
+        explicit_m = re.search(r"(?:ngày\s*)?(\d{1,2})/(\d{1,2})(?:/(\d{4}))?", lower)
+        if explicit_m:
+            dd, mm = int(explicit_m.group(1)), int(explicit_m.group(2))
+            yy = int(explicit_m.group(3)) if explicit_m.group(3) else self.reference_date.year
+            try:
+                return [datetime(yy, mm, dd, tzinfo=TZ_VN)]
+            except ValueError:
+                pass
+        if "ngày mai" in lower or re.search(r"\bmai\b", lower):
+            d = self.reference_date + timedelta(days=1)
+            return [datetime(d.year, d.month, d.day, tzinfo=TZ_VN)]
+        if "hôm nay" in lower:
+            d = self.reference_date
+            return [datetime(d.year, d.month, d.day, tzinfo=TZ_VN)]
+        week_shift = 7 if "tuần sau" in lower else 0
         range_m = re.search(r"thứ\s*([2-7])\s*(?:đến|tới|-)\s*thứ\s*([2-7])", lower)
         if range_m:
             d1, d2 = int(range_m.group(1)), int(range_m.group(2))
             if d1 <= d2:
-                return [d - 2 for d in range(d1, d2 + 1)]
-        if "chủ nhật" in lower or "cn" in lower:
-            return [6]
+                return [base_day + timedelta(days=(d - 2) + week_shift) for d in range(d1, d2 + 1)]
+        if "chủ nhật" in lower or re.search(r"\bcn\b", lower):
+            return [base_day + timedelta(days=6 + week_shift)]
         single_m = re.search(r"thứ\s*([2-7])", lower)
         if single_m:
-            return [int(single_m.group(1)) - 2]
-        return [0]
+            return [base_day + timedelta(days=(int(single_m.group(1)) - 2) + week_shift)]
+        return [base_day + timedelta(days=week_shift)]
 
     def generate_json(self, prompt: str) -> str:
-        """Extract time ranges (including 8h-12h, 7 rưỡi, multi-day) into JSON list."""
+        """Extract time ranges (including 8h-12h, 7 rưỡi, explicit dates, multi-day) into JSON list."""
         student_match = re.search(r"(SV\d{3,})", prompt, re.IGNORECASE)
         student_id = student_match.group(1).upper() if student_match else "SV001"
         base_day = datetime.strptime(self.default_date, "%Y-%m-%d").replace(tzinfo=TZ_VN)
@@ -160,7 +216,7 @@ class RuleFallbackTextBackend:
         events: list[dict[str, Any]] = []
         idx = 0
         for segment in re.split(r",(?![^()]*\))|[;\n]+", prompt):
-            days = self._detect_days(segment)
+            target_dates = self._detect_target_dates(segment, base_day)
             loc_match = re.search(r"(?:tại|ở)\s+([A-Za-z0-9_]+)", segment, re.IGNORECASE)
             seg_loc = loc_match.group(1) if loc_match else None
             sub_parts = re.split(r"\s+(?:rồi|và)\s+", segment)
@@ -202,9 +258,8 @@ class RuleFallbackTextBackend:
                 event_type = "work" if is_work else "study"
                 difficulty = 5 if ("nặng" in lower or "khó" in lower) else None
 
-                for d_offset in days:
+                for day_dt in target_dates:
                     idx += 1
-                    day_dt = base_day + timedelta(days=d_offset)
                     start_dt = day_dt.replace(hour=sh % 24, minute=sm)
                     end_dt = day_dt.replace(hour=eh % 24, minute=em)
                     if end_dt <= start_dt:
@@ -316,18 +371,16 @@ def _sanitize_extracted_item(
 
 def _expand_compact_items(
     payload: list[dict[str, Any]],
-    base_date: str = "2026-12-07",
+    base_date: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Expand compact LLM items using `days: [2..8]` and `start`/`end` into full ScheduleEvent dicts."""
-    base_day = datetime.strptime(base_date, "%Y-%m-%d").replace(tzinfo=TZ_VN)
+    """Expand compact LLM items using `date` or `days: [2..8]` and `start`/`end` into full ScheduleEvent dicts."""
+    resolved_base = base_date or current_week_monday().isoformat()
+    base_day = datetime.strptime(resolved_base, "%Y-%m-%d").replace(tzinfo=TZ_VN)
     expanded: list[dict[str, Any]] = []
     for item in payload:
         if "start_at" in item and "end_at" in item:
             expanded.append(item)
             continue
-        days = item.get("days") or [2]
-        if not isinstance(days, list):
-            days = [days]
         s_str = str(item.get("start") or "08:00")
         e_str = str(item.get("end") or "12:00")
         sh, sm = (int(x) for x in s_str.split(":")[:2])
@@ -335,10 +388,22 @@ def _expand_compact_items(
         # Guard against LLM outputting 00:00 for vague "từ sáng" when ending in daytime/afternoon
         if sh == 0 and sm == 0 and 8 <= eh <= 20:
             sh, sm = 7, 30
-        for d in days:
-            d_num = int(d)
-            d_offset = 6 if d_num in (1, 8) else max(0, d_num - 2)
-            day_dt = base_day + timedelta(days=d_offset)
+        target_days: list[datetime] = []
+        explicit_date = item.get("date")
+        if isinstance(explicit_date, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", explicit_date.strip()):
+            try:
+                target_days.append(datetime.strptime(explicit_date.strip(), "%Y-%m-%d").replace(tzinfo=TZ_VN))
+            except ValueError:
+                pass
+        if not target_days:
+            days = item.get("days") or [2]
+            if not isinstance(days, list):
+                days = [days]
+            for d in days:
+                d_num = int(d)
+                d_offset = 6 if d_num in (1, 8) else max(0, d_num - 2)
+                target_days.append(base_day + timedelta(days=d_offset))
+        for day_dt in target_days:
             s_dt = day_dt.replace(hour=sh % 24, minute=sm)
             e_dt = day_dt.replace(hour=eh % 24, minute=em)
             if e_dt <= s_dt:
@@ -363,16 +428,19 @@ def parse_schedule_text(
     backend: TextLLMBackend | None = None,
     default_student_id: str = "SV001",
     default_event_type: str = "study",
+    base_date: str | None = None,
+    reference_date: date | None = None,
 ) -> list[ScheduleEvent]:
     """Parse natural-language schedule text into validated ScheduleEvent objects."""
     if not text.strip():
         return []
-    active_backend = backend or RuleFallbackTextBackend()
+    resolved_base = base_date or current_week_monday(reference_date).isoformat()
+    active_backend = backend or RuleFallbackTextBackend(default_date=resolved_base, reference_date=reference_date)
     raw_json = _strip_code_fences(active_backend.generate_json(text))
     payload = json.loads(raw_json)
     if isinstance(payload, dict):
         payload = [payload]
-    payload = _expand_compact_items(payload)
+    payload = _expand_compact_items(payload, base_date=resolved_base)
     events: list[ScheduleEvent] = []
     seen_ids: dict[str, int] = {}
     for item in payload:

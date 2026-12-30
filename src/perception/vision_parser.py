@@ -80,6 +80,7 @@ class OcrQwenAdapter:
         image_path: str | Path,
         target_person: str,
         student_id: str,
+        base_date: str | None = None,
     ) -> VisionParseResult:
         """Run OCR on image_path, filter for target_person via Qwen3-4B, and validate JSON."""
         path = Path(image_path)
@@ -100,6 +101,7 @@ class OcrQwenAdapter:
             backend=self.text_llm,
             default_student_id=student_id,
             default_event_type="work",
+            base_date=base_date,
         )
         return VisionParseResult(
             backend_name=self.backend_name,

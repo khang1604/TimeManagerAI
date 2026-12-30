@@ -6,11 +6,10 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from src.graph.conflict_graph import estimate_travel_minutes
+from src.graph.conflict_graph import resolve_travel_minutes
 from src.perception.schemas import ScheduleEvent
 
 RULES_PATH = Path(__file__).resolve().parent / "rules.json"
-DEFAULT_TRAVEL_MINUTES = 20.0
 REST_HEAVY_MINUTES = 60.0
 REST_NORMAL_MINUTES = 45.0
 
@@ -74,28 +73,37 @@ def extract_initial_facts(
             if gap_min > 180.0:
                 continue
 
-            if ev_a.location_id is None or ev_b.location_id is None:
-                continue
-
-            t_move = estimate_travel_minutes(ev_a.location_id, ev_b.location_id, travel_map, DEFAULT_TRAVEL_MINUTES)
+            t_move = resolve_travel_minutes(ev_a.location_id, ev_b.location_id, travel_map)
             req_rest = REST_HEAVY_MINUTES if ev_a.is_heavy_study else REST_NORMAL_MINUTES
 
-            if gap_min < t_move:
-                facts.append(
-                    Fact(
-                        predicate="InsufficientTravel",
-                        involved_events=(ev_a.event_id, ev_b.event_id),
-                        detail=f"chỉ có {gap_min:.0f} phút trống trong khi cần khoảng {t_move:.0f} phút đi lại",
+            if t_move is None:
+                if ev_a.location_id and ev_b.location_id:
+                    facts.append(
+                        Fact(
+                            predicate="MissingTravelTime",
+                            involved_events=(ev_a.event_id, ev_b.event_id),
+                            detail=f"từ '{ev_a.location_id}' đến '{ev_b.location_id}'",
+                        )
                     )
-                )
+                effective_move = 0.0
+            else:
+                effective_move = t_move
+                if t_move > 0.0 and gap_min < t_move:
+                    facts.append(
+                        Fact(
+                            predicate="InsufficientTravel",
+                            involved_events=(ev_a.event_id, ev_b.event_id),
+                            detail=f"chỉ có {gap_min:.0f} phút trống trong khi thời gian di chuyển là {t_move:.0f} phút",
+                        )
+                    )
 
-            if (gap_min - t_move) < req_rest:
-                avail_rest = max(0.0, gap_min - t_move)
+            if (gap_min - effective_move) < req_rest:
+                avail_rest = max(0.0, gap_min - effective_move)
                 facts.append(
                     Fact(
                         predicate="ShortGap",
                         involved_events=(ev_a.event_id, ev_b.event_id),
-                        detail=f"chỉ còn khoảng {avail_rest:.0f} phút nghỉ (nên nghỉ tầm {req_rest:.0f} phút)",
+                        detail=f"chỉ còn khoảng {avail_rest:.0f} phút nghỉ, nên nghỉ tầm {req_rest:.0f} phút",
                     )
                 )
                 if ev_a.is_heavy_study and ev_b.event_type == "work":

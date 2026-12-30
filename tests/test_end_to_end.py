@@ -17,10 +17,11 @@ def test_end_to_end_demo_1130_with_confirmation(tmp_path: Path) -> None:
     """Verify full pipeline: NLU -> Graph -> Rules -> CP-SAT -> XGBoost+SHAP -> User Confirm -> SQLite."""
     db_path = tmp_path / "test_tm.db"
     repo = ScheduleRepository(db_path=db_path)
-    controller = TimeManagerController(repository=repo)
+    controller = TimeManagerController(repository=repo, travel_lookup={("Campus", "Store_Q1"): 20.0})
 
     events = parse_schedule_text(
-        "SV001: Môn nặng 07:30-11:30, ca làm 11:30-15:30"
+        "SV001: Môn nặng 07:30-11:30, ca làm 11:30-15:30",
+        base_date="2026-12-07",
     )
     # Attach exact locations for the demo
     events[0] = events[0].model_copy(update={"location_id": "Campus", "is_fixed": True, "difficulty": 5})
@@ -64,14 +65,14 @@ def test_end_to_end_demo_1130_with_confirmation(tmp_path: Path) -> None:
 def test_7_day_multi_warning_schedule_end_to_end(tmp_path: Path) -> None:
     """Verify 7-day heavy schedule triggers travel, rest, fatigue, missing-loc, overnight, and streak warnings."""
     repo = ScheduleRepository(db_path=tmp_path / "weekly_tm.db")
-    controller = TimeManagerController(repository=repo)
+    controller = TimeManagerController(repository=repo, travel_lookup={("Campus", "Store_Q1"): 20.0})
 
     prompt = (
         "SV001 thứ 2 học AI nặng 07:30-11:30 tại Campus rồi làm 11:30-15:30 tại Store_Q1; "
         "thứ 3 đến thứ 6 học 08:00-12:00 tại Campus và làm tối 18:00-22:00 tại Store_Q1; "
         "thứ 7 làm ca đêm 22:00-02:00 tại Store_Q1; chủ nhật học nhóm 14:00-17:00"
     )
-    events = parse_schedule_text(prompt)
+    events = parse_schedule_text(prompt, base_date="2026-12-07")
     assert len(events) == 12
 
     resp = controller.analyze_and_propose(student_id="SV001", events=events, target_shifts=1)
@@ -86,3 +87,32 @@ def test_7_day_multi_warning_schedule_end_to_end(tmp_path: Path) -> None:
     assert "CP-SAT" not in resp.explanation_vi
     assert "SHAP" not in resp.explanation_vi
     assert "[R0" not in resp.explanation_vi
+
+
+def test_missing_travel_time_requests_user_input_and_followup_works(tmp_path: Path) -> None:
+    """Without user-supplied travel minutes, system asks the user instead of guessing 20 min."""
+    from src.api.server import AnalyzeTextRequest, analyze_text
+
+    res_no_travel = analyze_text(
+        AnalyzeTextRequest(
+            text="Thứ 2 học AI 07:30-11:30 tại Campus, làm ca 11:30-15:30 tại Store_Q1",
+            use_gpu=False,
+            client_today="2026-05-06",
+        )
+    )
+    conclusions = {v["conclusion"] for v in res_no_travel["violations"]}
+    assert "MissingTravelTimeClarification" in conclusions
+    assert "TravelConflict" not in conclusions
+    assert res_no_travel["before_events"][0]["start_at"].startswith("2026-05-04T07:30")
+
+    res_followup = analyze_text(
+        AnalyzeTextRequest(
+            text="di chuyển 25 phút",
+            use_gpu=False,
+            saved_events=res_no_travel["before_events"],
+            client_today="2026-05-06",
+        )
+    )
+    followup_conclusions = {v["conclusion"] for v in res_followup["violations"]}
+    assert "TravelConflict" in followup_conclusions
+    assert "MissingTravelTimeClarification" not in followup_conclusions

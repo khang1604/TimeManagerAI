@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import date
 import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-from src.perception.text_parser import QwenTextBackend, parse_schedule_text
+from src.perception.text_parser import QwenTextBackend, extract_user_travel_minutes, parse_schedule_text
 from src.perception.vision_parser import OcrQwenAdapter
 
 
@@ -131,7 +132,7 @@ def test_parse_7_day_conversational_schedule_fallback() -> None:
         "thứ 3 đến thứ 6 ngày nào cũng học 8h-12h ở Campus và làm tối 18h-22h ở Store_Q1; "
         "thứ 7 làm ca đêm 22h đến 2h sáng ở Store_Q1; chủ nhật học nhóm 14h-17h"
     )
-    events = parse_schedule_text(text)
+    events = parse_schedule_text(text, base_date="2026-12-07")
     assert len(events) == 12
     assert {e.start_at.date().day for e in events} == {7, 8, 9, 10, 11, 12, 13}
 
@@ -149,7 +150,7 @@ def test_parse_compact_ai_days_format() -> None:
                 ]
             )
 
-    events = parse_schedule_text("dummy", backend=_CompactAiBackend())
+    events = parse_schedule_text("dummy", backend=_CompactAiBackend(), base_date="2026-12-07")
     assert len(events) == 6
     assert events[0].difficulty == 5
     assert events[-1].end_at.day == 13
@@ -241,3 +242,18 @@ def test_repair_5h_chieu_and_trailing_preposition_title() -> None:
     assert offline_events[0].event_type == "study"
     assert offline_events[0].start_at.strftime("%H:%M") == "07:30"
     assert offline_events[0].end_at.strftime("%H:%M") == "17:00"
+
+
+def test_extract_user_travel_minutes_and_realtime_dates() -> None:
+    """Verify user travel time parsing and exact calendar date synchronization."""
+    assert extract_user_travel_minutes("di chuyển 25 phút") == 25.0
+    assert extract_user_travel_minutes("chạy qua mất 1 tiếng rưỡi") == 90.0
+    assert extract_user_travel_minutes("mất 20p đi lại") == 20.0
+    assert extract_user_travel_minutes("Thứ 2 học 07:30-11:30") is None
+
+    events = parse_schedule_text(
+        "hôm nay học 08:00-11:00; ngày mai làm ca 14:00-18:00; ngày 20/05 học 07:30-11:30",
+        backend=None,
+        reference_date=date(2026, 5, 6),
+    )
+    assert [e.start_at.date().isoformat() for e in events] == ["2026-05-06", "2026-05-07", "2026-05-20"]

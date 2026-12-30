@@ -53,6 +53,13 @@
     "premises": ["MissingLocation"],
     "conclusion": "MissingLocationClarification",
     "severity": "INFO",
-    "description": "Chưa có thông tin địa điểm để tính thời gian đi lại."
+    "description": "Chưa có thông tin địa điểm cho hoạt động này."
+  },
+  {
+    "rule_id": "R08",
+    "premises": ["MissingTravelTime"],
+    "conclusion": "MissingTravelTimeClarification",
+    "severity": "INFO",
+    "description": "Vui lòng cung cấp thời gian di chuyển giữa hai địa điểm để kiểm tra chính xác."
   }
 ]

@@ -75,7 +75,7 @@ class TimeManagerController:
         nlg_backend: Any = None,
     ) -> None:
         self.repository = repository or ScheduleRepository()
-        self.travel_lookup = travel_lookup or {("Campus", "Store_Q1"): 20.0}
+        self.travel_lookup: dict[tuple[str, str], float] = dict(travel_lookup) if travel_lookup else {}
         self.nlg_backend = nlg_backend
         self._xgb_model: Any = None
 
@@ -182,13 +182,15 @@ class TimeManagerController:
         overload_after: OverloadPrediction | None,
     ) -> str:
         lines: list[str] = []
-        if "MissingLocationClarification" in predicates:
-            lines.append("Một số hoạt động chưa có địa điểm nên mình chưa tính được thời gian di chuyển.")
+        if "MissingTravelTimeClarification" in predicates:
+            lines.append("Bạn vui lòng cung cấp thời gian di chuyển giữa hai địa điểm, ví dụ 'di chuyển 25 phút' hoặc điền vào ô Thời gian di chuyển, để mình kiểm tra chính xác hơn.")
+        elif "MissingLocationClarification" in predicates:
+            lines.append("Một số hoạt động chưa có địa điểm cụ thể.")
         if violations:
             shown: list[RuleViolation] = []
             seen_msgs: set[str] = set()
             for v in violations:
-                if v.conclusion != "RequireRescheduling" and v.message not in seen_msgs:
+                if v.conclusion not in ("RequireRescheduling", "MissingTravelTimeClarification", "MissingLocationClarification") and v.message not in seen_msgs:
                     seen_msgs.add(v.message)
                     shown.append(v)
             if shown:

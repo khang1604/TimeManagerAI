@@ -2,37 +2,40 @@
 
 from __future__ import annotations
 
-import re
 import networkx as nx
 
 from src.perception.schemas import ConflictEdge, ScheduleEvent
 
-DEFAULT_TRAVEL_MINUTES = 20.0
 REST_HEAVY_MINUTES = 60.0
 REST_NORMAL_MINUTES = 45.0
 
 
-def estimate_travel_minutes(
+def resolve_travel_minutes(
     loc_a: str | None,
     loc_b: str | None,
-    travel_map: dict[tuple[str, str], float] | None = None,
-    default_minutes: float = DEFAULT_TRAVEL_MINUTES,
-) -> float:
-    """Estimate travel minutes between two locations, treating same-building rooms as 0."""
+    travel_lookup: dict[tuple[str, str], float] | None = None,
+) -> float | None:
+    """Return user-supplied travel minutes between two locations, or None if not provided."""
     if not loc_a or not loc_b:
-        return 0.0
+        if travel_lookup and ("*", "*") in travel_lookup:
+            return max(0.0, float(travel_lookup[("*", "*")]))
+        return None
     a_norm = loc_a.strip().lower()
     b_norm = loc_b.strip().lower()
     if a_norm == b_norm:
         return 0.0
-    if travel_map and (loc_a, loc_b) in travel_map:
-        return travel_map[(loc_a, loc_b)]
-    # Same campus/building room codes like E1-08.16 vs E1-08.14 or B1-02 vs B1-05
-    m_a = re.match(r"^([a-z]+\d+)[-\s.]", a_norm)
-    m_b = re.match(r"^([a-z]+\d+)[-\s.]", b_norm)
-    if m_a and m_b and m_a.group(1) == m_b.group(1):
-        return 0.0
-    return default_minutes
+    if not travel_lookup:
+        return None
+    if (loc_a, loc_b) in travel_lookup:
+        return max(0.0, float(travel_lookup[(loc_a, loc_b)]))
+    if (loc_b, loc_a) in travel_lookup:
+        return max(0.0, float(travel_lookup[(loc_b, loc_a)]))
+    for (k_a, k_b), val in travel_lookup.items():
+        if (k_a.strip().lower(), k_b.strip().lower()) in ((a_norm, b_norm), (b_norm, a_norm)):
+            return max(0.0, float(val))
+    if ("*", "*") in travel_lookup:
+        return max(0.0, float(travel_lookup[("*", "*")]))
+    return None
 
 
 def build_conflict_graph(
@@ -42,7 +45,7 @@ def build_conflict_graph(
     """Build undirected conflict graph G = (V, E_h U E_s) from ScheduleEvents.
 
     Hard edge (E_h): half-open intervals overlap (max(s_i, s_j) < min(e_i, e_j))
-    or gap between consecutive events is strictly less than travel time T_move.
+    or gap between consecutive events is strictly less than user-supplied travel time T_move.
     Soft edge (E_s): effective rest r = gap - T_move < required rest B (45-60 min).
     """
     graph = nx.Graph()
@@ -73,12 +76,12 @@ def build_conflict_graph(
             if gap_min > 180.0:
                 continue
 
-            t_move = estimate_travel_minutes(ev_a.location_id, ev_b.location_id, travel_map)
-
+            t_move = resolve_travel_minutes(ev_a.location_id, ev_b.location_id, travel_map)
+            effective_move = t_move if t_move is not None else 0.0
             req_rest = REST_HEAVY_MINUTES if ev_a.is_heavy_study else REST_NORMAL_MINUTES
-            total_required = t_move + req_rest
+            total_required = effective_move + req_rest
 
-            if gap_min < t_move:
+            if t_move is not None and t_move > 0.0 and gap_min < t_move:
                 edge = ConflictEdge(
                     event_a=ev_a.event_id,
                     event_b=ev_b.event_id,
