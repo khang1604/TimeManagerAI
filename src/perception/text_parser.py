@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import calendar
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 import json
@@ -47,14 +48,14 @@ _TIME_RANGE_CHECK_RE = re.compile(
 )
 
 _EXPLICIT_DATE_CUE_RE = re.compile(
-    r"(?:thứ\s*[2-7]|\bt[2-7]\b|chủ\s*nhật|\bcn\b|hôm\s+nay|ngày\s+mai|\bmai\b|ngày\s+mốt|ngày\s+kia|"
+    r"(?:th[ứư]\s*[2-7]|\bt[2-7]\b|chủ\s*nhật|\bcn\b|hôm\s+nay|ngày\s+mai|\bmai\b|ngày\s+mốt|ngày\s+kia|"
     r"(?:ngày\s*)?\d{1,2}/\d{1,2}(?:/\d{2,4})?|tuần\s+(?:này|sau|tới)|hàng\s+tuần|hằng\s+tuần|"
-    r"mỗi\s+(?:tuần|ngày|thứ\s*[2-7]|chủ\s*nhật|cn))",
+    r"mỗi\s+(?:tuần|ngày|th[ứư]\s*[2-7]|chủ\s*nhật|cn))",
     re.IGNORECASE,
 )
 _RECURRENCE_CUE_RE = re.compile(
-    r"(?:hàng\s+tuần|hằng\s+tuần|mỗi\s+tuần|mỗi\s+(?:thứ\s*[2-7]|chủ\s*nhật|cn)|"
-    r"tất\s+cả\s+các\s+(?:thứ\s*[2-7]|chủ\s*nhật))",
+    r"(?:hàng\s+tuần|hằng\s+tuần|mỗi\s+tuần|tuần\s+nào\s+cũng|các\s+tuần\s+(?:tới|tiếp\s*theo|sau)|"
+    r"mỗi\s+(?:thứ\s*[2-7]|chủ\s*nhật|cn)|tất\s+cả\s+các\s+(?:thứ\s*[2-7]|chủ\s*nhật))",
     re.IGNORECASE,
 )
 _UNTIL_EXACT_DATE_RE = re.compile(
@@ -65,7 +66,11 @@ _UNTIL_MONTH_PHASE_RE = re.compile(
     r"(?:cho\s+)?(?:tới|đến)\s+(?:(?P<phase>đầu|giữa|cuối|hết)\s+)?tháng\s*(?P<month>\d{1,2})(?:/(?P<year>\d{4}))?",
     re.IGNORECASE,
 )
-_REPEAT_WEEKS_RE = re.compile(r"(?:trong|lặp(?:\s+trong)?)\s*(\d{1,2})\s*tuần|\b(\d{1,2})\s*tuần\s*(?:tới|liên\s*tiếp)", re.IGNORECASE)
+_REPEAT_WEEKS_RE = re.compile(
+    r"(?:trong|lặp(?:\s+lại)?(?:\s+trong|\s+cho)?|cho|vào|qua|xếp(?:\s+cho)?)\s*(\d{1,2})\s*tuần(?:\s*(?:tới|tiếp\s*theo|liên\s*tiếp|sau|nữa))?|"
+    r"(?<!thứ\s)(?<!thư\s)\b(\d{1,2})\s*tuần\s*(?:tới|liên\s*tiếp|tiếp\s*theo|nữa)",
+    re.IGNORECASE,
+)
 
 _WORK_KEYWORDS = ("làm", "ca ", "ca tối", "ca sáng", "ca chiều", "ca đêm", "shift", "part-time", "bán hàng", "phục vụ", "gia sư")
 _PERSONAL_KEYWORDS = (
@@ -109,11 +114,14 @@ def has_explicit_date_cue(text: str) -> bool:
 
 def extract_recurrence_spec(text: str, reference_date: date | None = None) -> RecurrenceSpec:
     """Detect weekly recurrence and optional end date / week count from Vietnamese text."""
-    if not _RECURRENCE_CUE_RE.search(text or ""):
+    body = text or ""
+    has_cue = bool(_RECURRENCE_CUE_RE.search(body))
+    wks_m = _REPEAT_WEEKS_RE.search(body)
+    if not has_cue and not wks_m:
         return RecurrenceSpec(is_weekly=False)
     ref = reference_date or datetime.now(TZ_VN).date()
 
-    exact_m = _UNTIL_EXACT_DATE_RE.search(text)
+    exact_m = _UNTIL_EXACT_DATE_RE.search(body)
     if exact_m:
         dd, mm = int(exact_m.group(1)), int(exact_m.group(2))
         yy = int(exact_m.group(3)) if exact_m.group(3) else (ref.year + 1 if mm < ref.month else ref.year)
@@ -122,7 +130,7 @@ def extract_recurrence_spec(text: str, reference_date: date | None = None) -> Re
         except ValueError:
             pass
 
-    month_m = _UNTIL_MONTH_PHASE_RE.search(text)
+    month_m = _UNTIL_MONTH_PHASE_RE.search(body)
     if month_m:
         mm = int(month_m.group("month"))
         if 1 <= mm <= 12:
@@ -136,7 +144,6 @@ def extract_recurrence_spec(text: str, reference_date: date | None = None) -> Re
                 day_num = calendar.monthrange(yy, mm)[1]
             return RecurrenceSpec(is_weekly=True, until_date=date(yy, mm, day_num), used_default_weeks=False)
 
-    wks_m = _REPEAT_WEEKS_RE.search(text)
     if wks_m:
         n_wks = int(wks_m.group(1) or wks_m.group(2))
         return RecurrenceSpec(
@@ -152,6 +159,7 @@ def expand_weekly_recurrence(
     events: list[ScheduleEvent],
     spec: RecurrenceSpec,
     reference_date: date | None = None,
+    keep_anchor_events: bool = False,
 ) -> list[ScheduleEvent]:
     """Expand weekly recurring events across future weeks (>= reference_date) with unique IDs."""
     if not spec.is_weekly or not events:
@@ -160,11 +168,37 @@ def expand_weekly_recurrence(
     expanded: list[ScheduleEvent] = []
     seen_keys: set[tuple[str, str]] = set()
 
-    for ev in events:
+    if keep_anchor_events:
+        for ev in events:
+            key = (ev.title.strip().lower(), ev.start_at.isoformat())
+            if key not in seen_keys:
+                seen_keys.add(key)
+                expanded.append(ev)
+
+    # Deduplicate weekly templates so repeated follow-up expansions remain idempotent
+    template_events: list[ScheduleEvent] = []
+    seen_templates: set[tuple[str, int, str, str]] = set()
+    for ev in sorted(events, key=lambda item: item.start_at):
+        tpl_key = (
+            ev.title.strip().lower(),
+            ev.start_at.weekday(),
+            ev.start_at.strftime("%H:%M"),
+            ev.end_at.strftime("%H:%M"),
+        )
+        if tpl_key not in seen_templates:
+            seen_templates.add(tpl_key)
+            template_events.append(ev)
+
+    for ev in template_events:
         delta = ev.end_at - ev.start_at
         d0 = ev.start_at.date()
-        while d0 < ref:
-            d0 += timedelta(days=7)
+        if keep_anchor_events:
+            d0 = d0 + timedelta(days=7)
+            while d0 < ref:
+                d0 += timedelta(days=7)
+        else:
+            while d0 < ref:
+                d0 += timedelta(days=7)
 
         target_dates: list[date] = []
         if spec.until_date is not None:
@@ -324,6 +358,36 @@ class QwenTextBackend:
         generated = output_ids[0][inputs.input_ids.shape[1] :]
         return self._tokenizer.decode(generated, skip_special_tokens=True).strip()
 
+    def generate_structured_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        history: list[dict[str, str]] | None = None,
+        max_new_tokens: int = 384,
+    ) -> str:
+        """Run deterministic greedy JSON generation on base Qwen3-4B (temporarily disabling LoRA if loaded)."""
+        self._ensure_loaded()
+        messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
+        if history:
+            for msg in history[-4:]:
+                role = msg.get("role")
+                content = msg.get("content")
+                if role in ("user", "assistant") and content:
+                    messages.append({"role": role, "content": content})
+        messages.append({"role": "user", "content": user_prompt})
+        text = self._tokenizer.apply_chat_template(
+            messages,
+            tokenize=False,
+            add_generation_prompt=True,
+            enable_thinking=False,
+        )
+        inputs = self._tokenizer([text], return_tensors="pt").to(self._model.device)
+        adapter_ctx = self._model.disable_adapter() if hasattr(self._model, "disable_adapter") else nullcontext()
+        with adapter_ctx:
+            output_ids = self._model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False)
+        generated = output_ids[0][inputs.input_ids.shape[1] :]
+        return self._tokenizer.decode(generated, skip_special_tokens=True).strip()
+
     def generate_text(
         self,
         system_prompt: str,
@@ -402,17 +466,41 @@ class RuleFallbackTextBackend:
             d = self.reference_date
             return [datetime(d.year, d.month, d.day, tzinfo=TZ_VN)]
         week_shift = 7 if ("tuần sau" in cleaned_lower or "tuần tới" in cleaned_lower) else 0
-        range_m = re.search(r"thứ\s*([2-7])\s*(?:đến|tới|-)\s*thứ\s*([2-7])", cleaned_lower)
+        range_m = re.search(r"th[ứư]\s*([2-7])\s*(?:đến|tới|-)\s*th[ứư]\s*([2-7])", cleaned_lower)
         if range_m:
             d1, d2 = int(range_m.group(1)), int(range_m.group(2))
             if d1 <= d2:
                 return [base_day + timedelta(days=(d - 2) + week_shift) for d in range(d1, d2 + 1)]
         if "chủ nhật" in cleaned_lower or re.search(r"\bcn\b", cleaned_lower):
             return [base_day + timedelta(days=6 + week_shift)]
-        single_m = re.search(r"thứ\s*([2-7])", cleaned_lower)
+        single_m = re.search(r"th[ứư]\s*([2-7])", cleaned_lower)
         if single_m:
             return [base_day + timedelta(days=(int(single_m.group(1)) - 2) + week_shift)]
         return [base_day + timedelta(days=week_shift)]
+
+    def _extract_session_time_map(self, prompt: str) -> dict[str, tuple[int, int, int, int]]:
+        """Extract shared session clock ranges like 'sáng 7h30-11h30 chiều 12h30-4h30'."""
+        session_map: dict[str, tuple[int, int, int, int]] = {}
+        pat = re.compile(
+            r"\b(?P<sess>sáng|trưa|chiều|tối)\s+(?:từ\s+|lúc\s+)?"
+            r"(?P<sh>\d{1,2})(?:[:hg](?P<sm>\d{2})|[hg]|\s*giờ)?\s*(?P<s_half>rưỡi)?"
+            r"\s*[-–đếntới]+\s*"
+            r"(?P<eh>\d{1,2})(?:[:hg](?P<em>\d{2})|[hg]|\s*giờ)?\s*(?P<e_half>rưỡi)?",
+            re.IGNORECASE,
+        )
+        for m in pat.finditer(prompt):
+            sess = m.group("sess").lower()
+            sh = int(m.group("sh"))
+            sm = 30 if m.group("s_half") else int(m.group("sm") or 0)
+            eh = int(m.group("eh"))
+            em = 30 if m.group("e_half") else int(m.group("em") or 0)
+            if sess in ("chiều", "tối"):
+                if 1 <= sh <= 11:
+                    sh += 12
+                if 1 <= eh <= 11:
+                    eh += 12
+            session_map[sess] = (sh % 24, sm, eh % 24, em)
+        return session_map
 
     def generate_json(self, prompt: str) -> str:
         """Extract time ranges (including 8h-12h, 7g30, 7 rưỡi, explicit dates, multi-day) into JSON list."""
@@ -423,6 +511,7 @@ class RuleFallbackTextBackend:
         events: list[dict[str, Any]] = []
         idx = 0
         raw_segments = [s.strip() for s in re.split(r",(?![^()]*\))|[;\n]+", prompt) if s.strip()]
+        session_times = self._extract_session_time_map(prompt)
         shared_loc: str | None = None
         shared_dates: list[datetime] | None = None
         for seg in raw_segments:
@@ -430,12 +519,65 @@ class RuleFallbackTextBackend:
                 if has_explicit_date_cue(seg) and shared_dates is None:
                     shared_dates = self._detect_target_dates(seg, base_day)
                 lm = re.search(
-                    r"(?:tại|ở)\s+([^\n,;]+?)(?=\s+(?:từ|lúc|rồi|và|xong|thì|vào\s+(?:mỗi|thứ)|mỗi\s+thứ|hàng\s+tuần|có\s+nên|\d{1,2}[:hg])|$)",
+                    r"(?:tại|ở)\s+([^\n,;]+?)(?=\s+(?:từ|lúc|rồi|và|xong|thì|vào\s+(?:mỗi|th[ứư])|mỗi\s+th[ứư]|hàng\s+tuần|có\s+nên|\d{1,2}[:hg])|$)",
                     seg,
                     re.IGNORECASE,
                 )
                 if lm and shared_loc is None:
                     shared_loc = lm.group(1).strip(" .")
+
+        # Handle multi-clause inputs where subjects list 'sáng thứ 2 ...' and a trailing turn gives 'sáng 7h30-11h30 chiều 12h30-4h30'
+        timeless_session_segs = [
+            seg
+            for seg in raw_segments
+            if not self._TIME_RANGE_RE.search(seg)
+            and not self._PERIOD_TO_TIME_RE.search(seg)
+            and has_explicit_date_cue(seg)
+            and re.search(r"\b(sáng|trưa|chiều|tối)\b", seg, re.IGNORECASE)
+        ]
+        if session_times and timeless_session_segs:
+            for seg in timeless_session_segs:
+                sess_m = re.search(r"\b(sáng|trưa|chiều|tối)\b", seg, re.IGNORECASE)
+                if not sess_m:
+                    continue
+                sess_key = sess_m.group(1).lower()
+                if sess_key not in session_times:
+                    continue
+                sh, sm, eh, em = session_times[sess_key]
+                target_dates = self._detect_target_dates(seg, base_day)
+                event_type, is_fixed = classify_event_type(seg)
+                title_txt = re.sub(
+                    r"^(?:sáng|trưa|chiều|tối)\s+(?:th[ứư]\s*[2-7]|chủ\s*nhật|cn)\s*",
+                    "",
+                    seg,
+                    flags=re.IGNORECASE,
+                ).strip(" ,.-:")
+                title_txt = re.sub(r"\s+(?:ở|tại)\s+[^\n,;]+$", "", title_txt, flags=re.IGNORECASE).strip(" ,.-:")
+                title = (title_txt[0].upper() + title_txt[1:]) if title_txt else "Môn học"
+                for d_dt in target_dates:
+                    idx += 1
+                    s_dt = d_dt.replace(hour=sh, minute=sm)
+                    e_dt = d_dt.replace(hour=eh, minute=em)
+                    if e_dt <= s_dt:
+                        e_dt += timedelta(days=1)
+                    events.append(
+                        {
+                            "event_id": f"EVT_{d_dt.strftime('%Y%m%d')}_{idx}",
+                            "student_id": student_id,
+                            "title": title[:60],
+                            "event_type": event_type,
+                            "start_at": s_dt.isoformat(),
+                            "end_at": e_dt.isoformat(),
+                            "difficulty": 4 if any(k in title.lower() for k in ("bảo mật", "ai", "trí tuệ", "csdl", "thực hành")) else None,
+                            "location_id": shared_loc,
+                            "is_fixed": is_fixed,
+                            "priority": 1 if is_fixed else 2,
+                            "source": "rule_fallback",
+                            "status": "draft",
+                        }
+                    )
+            if events:
+                return json.dumps(events, ensure_ascii=False)
 
         for segment in raw_segments:
             if not self._TIME_RANGE_RE.search(segment) and not self._PERIOD_TO_TIME_RE.search(segment):
@@ -743,7 +885,7 @@ def _align_explicit_relative_dates(
         cues.append(reference_date + timedelta(days=1))
     if "hôm nay" in body:
         cues.append(reference_date)
-    for m in re.finditer(r"thứ\s*([2-7])", body):
+    for m in re.finditer(r"th[ứư]\s*([2-7])", body):
         cues.append(base_day + timedelta(days=(int(m.group(1)) - 2) + week_shift))
     if "chủ nhật" in body or re.search(r"\bcn\b", body):
         cues.append(base_day + timedelta(days=6 + week_shift))

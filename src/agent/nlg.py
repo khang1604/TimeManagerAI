@@ -38,8 +38,23 @@ _BASE_PERSONA_RULES = (
     "TUYỆT ĐỐI KHÔNG lặp lại nguyên văn câu hỏi, KHÔNG viết các nhãn máy móc như 'Tin nhắn của bạn:', 'Trả lời:', 'Ghi chú hệ thống:', "
     "KHÔNG nhắc tên thuật toán nội bộ như 'CP-SAT', 'XGBoost', 'SHAP', 'R01' trong lời trò chuyện với sinh viên, "
     "KHÔNG dùng Markdown (** hay ##), KHÔNG emoji, KHÔNG ký tự tiếng Trung/Nhật/Hàn. "
-    "TUYỆT ĐỐI KHÔNG bịa thêm hoạt động cũ, KHÔNG bịa khoảng cách km, KHÔNG gọi hoạt động cá nhân là đi làm, "
+    "TUYỆT ĐỐI KHÔNG bịa tính năng không có (KHÔNG nhắc email, nhắc nhở, Canva Calendar, Google Calendar, link truy cập, bữa ăn, thiếu ngủ hay giới hạn 1 tuần), "
+    "KHÔNG nói 'đã lưu lịch' khi sinh viên chưa bấm nút Lưu lịch, KHÔNG bịa thêm hoạt động cũ, KHÔNG bịa khoảng cách km, KHÔNG gọi hoạt động cá nhân là đi làm, "
     "KHÔNG liệt kê dài dòng từng ngày lặp lẻ tẻ (chỉ nêu gọn theo thứ và khoảng ngày), và KHÔNG đổi kết quả tính toán từ hệ thống."
+)
+
+GLOBAL_FORBIDDEN_HALLUCINATIONS: tuple[str, ...] = (
+    "canva",
+    "email",
+    "nhắc nhở",
+    "google calendar",
+    "15 phút nữa",
+    "link truy cập",
+    "bữa ăn",
+    "thiếu ngủ",
+    "phạm vi 1 tuần",
+    "phạm vi một tuần",
+    "chỉ hỗ trợ 1 tuần",
 )
 
 
@@ -214,7 +229,14 @@ def build_schedule_nlg_spec(
     facts: list[str] = []
     required_all: list[str] = []
     required_any: list[str] = []
-    forbidden: list[str] = ["km", "cây số"]
+    forbidden: list[str] = [
+        "km",
+        "cây số",
+        *GLOBAL_FORBIDDEN_HALLUCINATIONS,
+        "đã lưu lịch",
+        "đã được lưu",
+        "mình đã lưu",
+    ]
 
     has_work_event = any(e.event_type == "work" for e in events)
     if not has_work_event:

@@ -57,12 +57,43 @@ _PERIOD_END: dict[int, tuple[int, int]] = {
     15: (20, 15),
 }
 
-_WEEKDAY_HEADER_RE = re.compile(r"^(?:thứ\s*([2-7])|(chủ\s*nhật|cn))\b", re.IGNORECASE)
-_GRID_LINE_RE = re.compile(r"^\[(Thứ\s*([2-7])|Chủ\s*nhật)\]\s*(.+)$", re.IGNORECASE)
-_EXPLICIT_HHMM_RANGE_RE = re.compile(r"(\d{1,2})[:hg](\d{2})\s*[-–]\s*(\d{1,2})[:hg](\d{2})", re.IGNORECASE)
-_PERIOD_RANGE_RE = re.compile(r"tiết\s*[:.]?\s*(\d{1,2})\s*[-–]\s*(\d{1,2})", re.IGNORECASE)
-_ROOM_RE = re.compile(r"phòng\s*[:.]?\s*([A-Za-z0-9][A-Za-z0-9._/\-]{1,20})", re.IGNORECASE)
-_STANDALONE_ROOM_RE = re.compile(r"\b([A-Z]\d?-\d{2}\.\d{2}(?:/\d+)?)\b")
+_WEEKDAY_WORD_MAP: dict[str, int] = {
+    "2": 2,
+    "hai": 2,
+    "3": 3,
+    "ba": 3,
+    "4": 4,
+    "tư": 4,
+    "tu": 4,
+    "bốn": 4,
+    "bon": 4,
+    "5": 5,
+    "năm": 5,
+    "nam": 5,
+    "6": 6,
+    "sáu": 6,
+    "sau": 6,
+    "7": 7,
+    "bảy": 7,
+    "bay": 7,
+    "bẩy": 7,
+}
+_WEEKDAY_HEADER_RE = re.compile(
+    r"^(?:th[ứủưừửu]\s*([2-7]|hai|ba|tư|tu|bốn|bon|năm|nam|sáu|sau|bảy|bay|bẩy)|(chủ\s*nhật|chu\s*nhat|cn))\b(?:\s*[,:-]?\s*(\d{1,2}/\d{1,2}))?",
+    re.IGNORECASE,
+)
+_SHORT_DATE_RE = re.compile(r"^(\d{1,2})/(\d{1,2})(?:/\d{2,4})?$")
+_GRID_LINE_RE = re.compile(
+    r"^\[(Thứ\s*([2-7])|Chủ\s*nhật)(?:\|(\d{1,2}/\d{1,2}))?\]\s*(.+)$",
+    re.IGNORECASE,
+)
+_EXPLICIT_HHMM_RANGE_RE = re.compile(
+    r"(\d{1,2})[:hg.](\d{2})(?:[:.]\d{2})?\s*[-–—~]\s*(\d{1,2})[:hg.](\d{2})(?:[:.]\d{2})?",
+    re.IGNORECASE,
+)
+_PERIOD_RANGE_RE = re.compile(r"tiết\s*[:.]?\s*(\d{1,2})\s*[-–—~]\s*(\d{1,2})", re.IGNORECASE)
+_ROOM_RE = re.compile(r"phòng\s*[:.]?\s*([A-Za-z0-9][A-Za-z0-9._/\-\s]{1,22})", re.IGNORECASE)
+_STANDALONE_ROOM_RE = re.compile(r"\b([A-Z]\d?\s*-\s*\d{1,2}[.,]\d{2}(?:/\d+)?)\b")
 _AXIS_NOISE_RE = re.compile(r"^(?:tiết\s*\d{1,2}|06:40\s*[-–]\s*07:30)$", re.IGNORECASE)
 
 
@@ -100,18 +131,101 @@ class OcrEngine(Protocol):
         ...
 
 
-def _parse_weekday_header(text: str) -> tuple[int, str] | None:
-    """Return (day_num 2..8, canonical label) if text is a timetable weekday header."""
+def _parse_weekday_header(text: str) -> tuple[int, str, str | None] | None:
+    """Return (day_num 2..8, canonical label, optional DD/MM) if text is a timetable weekday header."""
     cleaned = re.sub(r"\s+", " ", text.strip())
-    if len(cleaned) > 18:
+    if len(cleaned) > 26:
         return None
     m = _WEEKDAY_HEADER_RE.match(cleaned)
     if not m:
         return None
+    dm = m.group(3)
     if m.group(1):
-        d = int(m.group(1))
-        return d, f"Thứ {d}"
-    return 8, "Chủ nhật"
+        d = _WEEKDAY_WORD_MAP.get(m.group(1).lower())
+        if d is None:
+            return None
+        return d, f"Thứ {d}", dm
+    return 8, "Chủ nhật", dm
+
+
+def _format_vertical_card_list_lines(
+    boxes: list[dict[str, Any]],
+    raw_headers: list[dict[str, Any]],
+    median_h: float,
+) -> list[str]:
+    """Reconstruct '[Thứ N|DD/MM] Title | ...' blocks from vertical mobile/app timetable cards."""
+    sorted_headers = sorted(raw_headers, key=lambda h: h["y0"])
+    header_ids = {id(h["_orig"]) for h in sorted_headers}
+    row_tol = max(12.0, median_h * 0.8)
+
+    # Attach standalone adjacent 'DD/MM' box on the same horizontal row as each weekday header
+    used_date_ids: set[int] = set()
+    for h in sorted_headers:
+        if h.get("date_dm"):
+            continue
+        for b in boxes:
+            if id(b) in header_ids or id(b) in used_date_ids:
+                continue
+            if abs(b["cy"] - h["cy"]) <= row_tol and b["x0"] >= h["x0"]:
+                dm_m = _SHORT_DATE_RE.match(b["text"].strip())
+                if dm_m:
+                    h["date_dm"] = f"{int(dm_m.group(1)):02d}/{int(dm_m.group(2)):02d}"
+                    used_date_ids.add(id(b))
+                    break
+
+    formatted: list[str] = []
+    for idx, h in enumerate(sorted_headers):
+        y_start = h["y1"]
+        y_end = sorted_headers[idx + 1]["y0"] if idx + 1 < len(sorted_headers) else float("inf")
+        sec_boxes = [
+            b
+            for b in boxes
+            if id(b) not in header_ids
+            and id(b) not in used_date_ids
+            and y_start - 2.0 <= b["cy"] < y_end - 2.0
+        ]
+        if not sec_boxes:
+            continue
+
+        # Merge OCR detections sitting on the same horizontal line (left -> right)
+        sec_boxes.sort(key=lambda b: (b["cy"], b["x0"]))
+        rows: list[list[dict[str, Any]]] = []
+        for b in sec_boxes:
+            if rows and abs(b["cy"] - rows[-1][0]["cy"]) <= max(10.0, median_h * 0.65):
+                rows[-1].append(b)
+            else:
+                rows.append([b])
+        row_texts = [" | ".join(item["text"] for item in sorted(r, key=lambda it: it["x0"])) for r in rows]
+
+        # Split cards at each card's time/period line while keeping staggered room/time rows glued to the same card
+        cards: list[list[str]] = []
+        cur_card: list[str] = []
+        for rtxt in row_texts:
+            stripped_r = rtxt.strip()
+            is_standalone_room = bool(_STANDALONE_ROOM_RE.search(stripped_r)) and len(stripped_r) <= 26 and not _EXPLICIT_HHMM_RANGE_RE.search(stripped_r)
+            is_time_only = bool(_EXPLICIT_HHMM_RANGE_RE.search(stripped_r)) and len(re.sub(r"[\d:.\-–—~\s·•|]+", "", stripped_r)) <= 6
+            if not cur_card and cards:
+                prev_joined = " | ".join(cards[-1])
+                if is_standalone_room and not _STANDALONE_ROOM_RE.search(prev_joined):
+                    cards[-1].append(rtxt)
+                    continue
+                if is_time_only and not _EXPLICIT_HHMM_RANGE_RE.search(prev_joined):
+                    cards[-1].append(rtxt)
+                    continue
+            cur_card.append(rtxt)
+            if _EXPLICIT_HHMM_RANGE_RE.search(rtxt) or _PERIOD_RANGE_RE.search(rtxt):
+                cards.append(cur_card)
+                cur_card = []
+        if cur_card:
+            if cards and not (_EXPLICIT_HHMM_RANGE_RE.search(" ".join(cur_card)) or _PERIOD_RANGE_RE.search(" ".join(cur_card))):
+                cards[-1].extend(cur_card)
+            else:
+                cards.append(cur_card)
+
+        tag = f"{h['day_label']}|{h['date_dm']}" if h.get("date_dm") else h["day_label"]
+        for card in cards:
+            formatted.append(f"[{tag}] " + " | ".join(card))
+    return formatted
 
 
 def format_ocr_grid_lines(detections: list[tuple[Any, str, float]]) -> list[str]:
@@ -147,7 +261,12 @@ def format_ocr_grid_lines(detections: list[tuple[Any, str, float]]) -> list[str]
     for b in boxes:
         parsed = _parse_weekday_header(b["text"])
         if parsed is not None:
-            raw_headers.append({**b, "day_num": parsed[0], "day_label": parsed[1]})
+            raw_headers.append(
+                {**b, "_orig": b, "day_num": parsed[0], "day_label": parsed[1], "date_dm": parsed[2]}
+            )
+
+    heights = sorted(b["h"] for b in boxes)
+    median_h = heights[len(heights) // 2]
 
     headers: list[dict[str, Any]] = []
     if raw_headers:
@@ -161,16 +280,17 @@ def format_ocr_grid_lines(detections: list[tuple[Any, str, float]]) -> list[str]
                 headers.append(h)
 
     if len(headers) < 2:
-        ordered = sorted(boxes, key=lambda b: (round(b["y0"] / 16.0), b["x0"]))
+        if raw_headers:
+            vertical_lines = _format_vertical_card_list_lines(boxes, raw_headers, median_h)
+            if vertical_lines:
+                return vertical_lines
+        ordered = sorted(boxes, key=lambda b: (round(b["y0"] / max(10.0, median_h * 0.55)), b["x0"]))
         return [b["text"] for b in ordered]
 
     header_bottom = max(h["y1"] for h in headers)
     col_gaps = [headers[i + 1]["cx"] - headers[i]["cx"] for i in range(len(headers) - 1)]
     col_width = max(60.0, sorted(col_gaps)[len(col_gaps) // 2])
     left_axis_cut = headers[0]["cx"] - col_width * 0.50
-
-    heights = sorted(b["h"] for b in boxes)
-    median_h = heights[len(heights) // 2]
 
     by_col: dict[int, list[dict[str, Any]]] = {h["day_num"]: [] for h in headers}
     for b in boxes:
@@ -180,9 +300,10 @@ def format_ocr_grid_lines(detections: list[tuple[Any, str, float]]) -> list[str]
         if abs(b["cx"] - nearest["cx"]) <= col_width * 0.58:
             by_col[nearest["day_num"]].append(b)
 
+    row_bucket = max(8.0, median_h * 0.45)
     formatted: list[str] = []
     for h in headers:
-        col_boxes = sorted(by_col[h["day_num"]], key=lambda b: (b["y0"], b["x0"]))
+        col_boxes = sorted(by_col[h["day_num"]], key=lambda b: (round(b["y0"] / row_bucket), b["x0"]))
         if not col_boxes:
             continue
         blocks: list[list[dict[str, Any]]] = [[col_boxes[0]]]
@@ -216,7 +337,8 @@ def parse_ocr_grid_events(
         if not m:
             continue
         day_num = int(m.group(2)) if m.group(2) else 8
-        body = m.group(3).strip()
+        explicit_dm = m.group(3)
+        body = m.group(4).strip()
 
         sh = sm = eh = em = None
         tm = _EXPLICIT_HHMM_RANGE_RE.search(body)
@@ -233,17 +355,22 @@ def parse_ocr_grid_events(
             continue
 
         room_m = _ROOM_RE.search(body) or _STANDALONE_ROOM_RE.search(body)
-        location_id = room_m.group(1).strip(" .,;") if room_m else None
+        location_id = re.sub(r"\s+", "", room_m.group(1)).replace(",", ".").strip(" .,;") if room_m else None
 
         segments = [seg.strip() for seg in body.split("|") if seg.strip()]
         title_parts: list[str] = []
         for seg in segments:
             if re.match(
-                r"^(?:nhóm|phòng|tiết|hk\d|điểm\s*danh|thay\s*giảng\s*viên|\d{1,2}[:hg]\d{2})",
+                r"^(?:nhóm|phòng|tiết|hk\d|điểm\s*danh|thay\s*giảng\s*viên|\d{1,2}[:hg]\d{2}|[A-Z]\d?-\d{2}\.\d{2})",
                 seg,
                 re.IGNORECASE,
             ):
                 break
+            # In mobile card lists, segment 0 is the full course title and segment 1 is lecturer name (Title Case)
+            if title_parts and len(title_parts[0]) >= 8 and len(title_parts[0].split()) >= 2:
+                words = [w for w in seg.split() if w]
+                if 2 <= len(words) <= 5 and all(w[0].isupper() for w in words):
+                    break
             title_parts.append(seg)
             if len(title_parts) >= 2:
                 break
@@ -251,8 +378,18 @@ def parse_ocr_grid_events(
         raw_title = re.sub(r"\s*[-–]\s*[A-Z]{2,5}\d{2,4}\b.*$", "", raw_title).strip(" -|:,.")
         title = raw_title[:65] or "Môn học"
 
-        d_offset = 6 if day_num in (1, 8) else max(0, day_num - 2)
-        day_dt = base_day + timedelta(days=d_offset)
+        if explicit_dm:
+            dd_str, mm_str = explicit_dm.split("/")
+            dd_i, mm_i = int(dd_str), int(mm_str)
+            yy_i = base_day.year + 1 if (base_day.month >= 11 and mm_i <= 2) else base_day.year
+            try:
+                day_dt = datetime(yy_i, mm_i, dd_i, tzinfo=TZ_VN)
+            except ValueError:
+                d_offset = 6 if day_num in (1, 8) else max(0, day_num - 2)
+                day_dt = base_day + timedelta(days=d_offset)
+        else:
+            d_offset = 6 if day_num in (1, 8) else max(0, day_num - 2)
+            day_dt = base_day + timedelta(days=d_offset)
         start_dt = day_dt.replace(hour=sh % 24, minute=sm)
         end_dt = day_dt.replace(hour=eh % 24, minute=em)
         if end_dt <= start_dt:
