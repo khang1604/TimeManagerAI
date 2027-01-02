@@ -260,3 +260,94 @@ def test_nlg_blocks_invented_km_and_work_label_on_personal_events_and_groups_rec
     assert "mỗi Thứ 2 từ 04/01 đến 01/02" in r_rec["explanation_vi"]
 
 
+def test_saved_db_vs_new_chat_conflict_explains_both_and_proposes_alternatives() -> None:
+    """When a new chat event conflicts with an event saved in DB, AI reminds both, explains the issue, and proposes slots."""
+    saved_db_study = [
+        {
+            "event_id": "DB_AI_1",
+            "student_id": "SV001",
+            "title": "Học Trí tuệ nhân tạo",
+            "event_type": "study",
+            "start_at": datetime(2027, 1, 4, 7, 30, tzinfo=TZ_VN).isoformat(),
+            "end_at": datetime(2027, 1, 4, 11, 30, tzinfo=TZ_VN).isoformat(),
+            "location_id": "HUTECH E1",
+            "is_fixed": True,
+            "status": "confirmed",
+        }
+    ]
+
+    # Case 1: Saved fixed study vs New fixed study overlap -> reminds saved + new + concrete free-slot proposal
+    r_fixed = analyze_text(
+        AnalyzeTextRequest(
+            text="Thứ 2 tuần sau mình học Bảo mật thông tin từ 9h đến 11h tại HUTECH E2",
+            use_gpu=False,
+            saved_events=saved_db_study,
+            persisted_event_ids=["DB_AI_1"],
+            client_today="2027-01-02",
+        )
+    )
+    assert r_fixed["has_unresolved_conflict"] is True
+    assert r_fixed["proposed_events"] == []
+    low_fixed = r_fixed["explanation_vi"].lower()
+    assert "lịch đang lưu" in low_fixed
+    assert "học trí tuệ nhân tạo" in low_fixed
+    assert "bảo mật thông tin" in low_fixed
+    assert "đề xuất" in low_fixed
+    assert "12:30" in low_fixed or "13:00" in low_fixed
+
+    # Case 1b: Grounded Qwen3-4B NLG receives explicit DB-vs-new conflict facts & free-slot suggestion
+    fixed_llm = _FakeQwenBackend(
+        lambda _s, _u: (
+            "Lịch mới Học Bảo mật thông tin (09:00–11:00) đang bị trùng trực tiếp khung giờ cố định với lịch đang lưu "
+            "Học Trí tuệ nhân tạo (07:30–11:30). Mình đề xuất bạn chuyển buổi Bảo mật sang khung giờ trống 12:30–14:30 "
+            "hoặc xóa lịch đang lưu nếu muốn thay thế nhé."
+        )
+    )
+    with patch("src.api.server._get_qwen", return_value=fixed_llm):
+        r_fixed_gpu = analyze_text(
+            AnalyzeTextRequest(
+                text="Thứ 2 tuần sau mình học Bảo mật thông tin từ 9h đến 11h tại HUTECH E2",
+                use_gpu=True,
+                saved_events=saved_db_study,
+                persisted_event_ids=["DB_AI_1"],
+                client_today="2027-01-02",
+            )
+        )
+    assert "XUNG ĐỘT VỚI LỊCH ĐANG LƯU TRONG CSDL" in fixed_llm.nlg_calls[0]["system_prompt"]
+    assert "12:30" in fixed_llm.nlg_calls[0]["system_prompt"] or "13:00" in fixed_llm.nlg_calls[0]["system_prompt"]
+    assert "lịch đang lưu" in r_fixed_gpu["explanation_vi"].lower()
+
+    # Case 2: Saved fixed study vs New flexible work overlap -> reminds saved + CP-SAT moves new work shift
+    r_flex = analyze_text(
+        AnalyzeTextRequest(
+            text="Thứ 2 tuần sau mình đi làm thêm từ 9h đến 13h ở quán cafe Q9",
+            use_gpu=False,
+            saved_events=saved_db_study,
+            persisted_event_ids=["DB_AI_1"],
+            travel_minutes=20,
+            client_today="2027-01-02",
+        )
+    )
+    assert r_flex["has_unresolved_conflict"] is False
+    assert len(r_flex["proposed_events"]) == 2
+    work_ev = next(e for e in r_flex["proposed_events"] if e["event_type"] == "work")
+    assert work_ev["start_at"][11:16] >= "12:30"
+    assert "lịch đang lưu" in r_flex["explanation_vi"].lower()
+    assert "học trí tuệ nhân tạo" in r_flex["explanation_vi"].lower()
+
+    # Case 3: Exact duplicate of already-saved event -> explicitly warns duplicate + proposes alternatives
+    r_dup = analyze_text(
+        AnalyzeTextRequest(
+            text="Thứ 2 tuần sau mình học Trí tuệ nhân tạo từ 7h30 đến 11h30 ở HUTECH E1",
+            use_gpu=False,
+            saved_events=saved_db_study,
+            persisted_event_ids=["DB_AI_1"],
+            client_today="2027-01-02",
+        )
+    )
+    assert any("trùng lặp y hệt" in v["message"].lower() for v in r_dup["violations"])
+    assert "trùng lặp y hệt" in r_dup["explanation_vi"].lower()
+    assert "đề xuất" in r_dup["explanation_vi"].lower()
+
+
+

@@ -353,7 +353,7 @@
     let calCursorDate = new Date();
     calCursorDate.setHours(0, 0, 0, 0);
     let shapChartInstance = null;
-    const chatHistory = [];
+    let chatHistory = [];
 
     const MOON_PATH = '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"/>';
     const SUN_PATH = '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m8.66-10h-1M4.34 12h-1m15.02 6.36l-.7-.7M6.34 6.34l-.7-.7m12.72 0l-.7.7M6.34 17.66l-.7.7M12 8a4 4 0 100 8 4 4 0 000-8z"/>';
@@ -424,7 +424,7 @@
       lastUnresolvedConflict = false;
       awaitingTravel = false;
       pendingDraftText = '';
-      chatHistory = [];
+      chatHistory.length = 0;
       document.getElementById('violationsList').innerHTML = '<li>Chưa có cảnh báo.</li>';
       if (shapChartInstance) {
         shapChartInstance.destroy();
@@ -535,7 +535,7 @@
 
     document.getElementById('clearSavedBtn').onclick = async () => {
       localStorage.removeItem('tm_saved_schedule');
-      chatHistory = [];
+      chatHistory.length = 0;
       try { await fetch('/api/schedule?student_id=SV001', { method: 'DELETE' }); } catch {}
       confirmMsg.textContent = 'Đã xóa lịch đã lưu';
       renderActiveCalendar();
@@ -682,7 +682,7 @@
               </button>
             </div>
             <div class="tabular-nums opacity-90 whitespace-nowrap">${escapeHtml(e.start_at.slice(11, 16))}–${escapeHtml(e.end_at.slice(11, 16))}</div>
-            ${height >= 34 && loc ? `<div class="opacity-75 truncate">${escapeHtml(loc)}</div>` : ''}
+            ${height >= 44 && loc ? `<div class="opacity-75 truncate">${escapeHtml(loc)}</div>` : ''}
           </div>`;
         }).join('');
         const nowMarker = days[colIdx].isToday
@@ -1012,7 +1012,7 @@
         }
       } catch {}
       loadingEl.remove();
-      addMsg('assistant', 'Không thể kết nối tới máy chủ AI để phân tích ảnh. Vui lòng kiểm tra Colab T4 đang chạy và thử lại.');
+      addMsg('assistant', 'Không thể kết nối tới máy chủ AI để phân tích ảnh. Vui lòng thử lại sau.');
     }
 
     async function handleSend(text) {
@@ -1020,10 +1020,12 @@
       const historyPayload = chatHistory.slice(-8);
       chatHistory.push({ role: 'user', content: text });
       const loadingEl = addMsg('assistant', 'Đang xử lý...', 'loadingMsg');
+      const savedOnly = getSavedSchedule();
       const activeWorkingEvents = lastProposed.length ? lastProposed : lastBefore;
-      const combinedContext = [...getSavedSchedule(), ...activeWorkingEvents]
+      const combinedContext = [...savedOnly, ...activeWorkingEvents]
         .map(({ is_saved, ...rest }) => rest)
         .filter((ev, idx, arr) => arr.findIndex(x => x.start_at === ev.start_at && x.title === ev.title) === idx);
+      let data = null;
       try {
         const res = await fetch(`${BACKEND_URL}/api/analyze-text`, {
           method: 'POST',
@@ -1035,6 +1037,7 @@
             use_gpu: true,
             history: historyPayload,
             saved_events: combinedContext,
+            persisted_event_ids: savedOnly.map(e => e.event_id).filter(Boolean),
             pending_before_events: lastBefore.map(({ is_saved, ...rest }) => rest),
             pending_draft_text: pendingDraftText,
             awaiting_travel: awaitingTravel,
@@ -1043,13 +1046,15 @@
           signal: AbortSignal.timeout(60000),
         });
         if (res.ok) {
-          loadingEl.remove();
-          await renderResult(await res.json());
-          return;
+          data = await res.json();
         }
       } catch {}
       loadingEl.remove();
-      addMsg('assistant', 'Không thể kết nối tới máy chủ AI. Vui lòng kiểm tra Colab T4 đang chạy và thử lại.');
+      if (data) {
+        await renderResult(data);
+        return;
+      }
+      addMsg('assistant', 'Không thể kết nối tới máy chủ AI. Vui lòng thử lại sau.');
     }
 
     async function submitComposer() {

@@ -4,16 +4,16 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 import re
 from typing import Any
 
 import pandas as pd
 
-from src.agent.nlg import build_schedule_nlg_spec, render_grounded_reply
+from src.agent.nlg import SavedConflictDetail, build_schedule_nlg_spec, render_grounded_reply
 from src.database.repository import ScheduleRepository
-from src.graph.conflict_graph import build_conflict_graph
+from src.graph.conflict_graph import build_conflict_graph, resolve_travel_minutes
 from src.graph.greedy_coloring import ColoringResult, greedy_color_graph
 from src.knowledge.forward_chaining import run_forward_chaining
 from src.machine_learning.explain import explain_instance_shap
@@ -111,6 +111,167 @@ def _extract_missing_travel_pair(violations: list[RuleViolation]) -> tuple[str, 
     return None
 
 
+def _suggest_free_slots_for_event(
+    target_ev: ScheduleEvent,
+    occupied_events: list[ScheduleEvent],
+    travel_lookup: dict[tuple[str, str], float] | None = None,
+    max_slots: int = 2,
+) -> tuple[tuple[str, ...], str | None]:
+    """Find up to max_slots valid free time windows on the same day (or next day) avoiding conflicts."""
+    duration = max(timedelta(minutes=30), target_ev.end_at - target_ev.start_at)
+    tz = target_ev.start_at.tzinfo
+    travel_map = travel_lookup or {}
+    suggestions: list[str] = []
+    first_start_hhmm: str | None = None
+
+    for day_offset in (0, 1):
+        day_dt = target_ev.start_at.date() + timedelta(days=day_offset)
+        day_occupied = [
+            ev
+            for ev in occupied_events
+            if ev.event_id != target_ev.event_id and ev.start_at.date() == day_dt
+        ]
+        # Candidate anchors in 30-min steps from 07:30 to 20:30
+        cursor = datetime(day_dt.year, day_dt.month, day_dt.day, 7, 30, tzinfo=tz)
+        limit_end = datetime(day_dt.year, day_dt.month, day_dt.day, 22, 0, tzinfo=tz)
+        while cursor + duration <= limit_end and len(suggestions) < max_slots:
+            cand_end = cursor + duration
+            ok = True
+            for occ in day_occupied:
+                if max(cursor, occ.start_at) < min(cand_end, occ.end_at):
+                    ok = False
+                    break
+                if cand_end <= occ.start_at:
+                    gap = (occ.start_at - cand_end).total_seconds() / 60.0
+                    t_mv = resolve_travel_minutes(target_ev.location_id, occ.location_id, travel_map) or 0.0
+                    req = (60.0 if target_ev.is_heavy_study else 45.0) + t_mv
+                else:
+                    gap = (cursor - occ.end_at).total_seconds() / 60.0
+                    t_mv = resolve_travel_minutes(occ.location_id, target_ev.location_id, travel_map) or 0.0
+                    req = (60.0 if occ.is_heavy_study else 45.0) + t_mv
+                if gap < req:
+                    ok = False
+                    break
+            if ok:
+                label = f"{cursor.strftime('%d/%m %H:%M')}–{cand_end.strftime('%H:%M')}"
+                suggestions.append(label)
+                if first_start_hhmm is None:
+                    first_start_hhmm = cursor.strftime("%H:%M")
+                cursor = cand_end + timedelta(minutes=60)
+            else:
+                cursor += timedelta(minutes=30)
+        if suggestions:
+            break
+
+    return tuple(suggestions), first_start_hhmm
+
+
+def _detect_saved_vs_new_conflicts(
+    *,
+    events: list[ScheduleEvent],
+    saved_event_ids: set[str],
+    new_event_ids: set[str],
+    duplicate_saved_pairs: list[tuple[ScheduleEvent, ScheduleEvent]],
+    travel_lookup: dict[tuple[str, str], float] | None = None,
+) -> list[SavedConflictDetail]:
+    """Identify every conflict or duplicate between DB-saved events and newly entered events."""
+    details: list[SavedConflictDetail] = []
+    travel_map = travel_lookup or {}
+
+    for sv, nw in duplicate_saved_pairs:
+        slots, first_hm = _suggest_free_slots_for_event(nw, events, travel_lookup=travel_map)
+        details.append(
+            SavedConflictDetail(
+                saved_event=sv,
+                new_event=nw,
+                issue_kind="duplicate",
+                issue_vi="trùng lặp y hệt với lịch đang lưu trong CSDL",
+                suggested_slots_vi=slots,
+                suggested_start_hhmm=first_hm,
+            )
+        )
+
+    if not saved_event_ids or not new_event_ids:
+        return details
+
+    saved_list = [e for e in events if e.event_id in saved_event_ids]
+    new_list = [e for e in events if e.event_id in new_event_ids]
+    seen_pairs: set[tuple[str, str]] = set()
+
+    for sv in saved_list:
+        for nw in new_list:
+            if sv.start_at.date() != nw.start_at.date():
+                continue
+            pair_key = (sv.event_id, nw.event_id)
+            if pair_key in seen_pairs:
+                continue
+
+            if max(sv.start_at, nw.start_at) < min(sv.end_at, nw.end_at):
+                seen_pairs.add(pair_key)
+                both_fixed = (sv.is_fixed or sv.event_type == "study") and (
+                    nw.is_fixed or nw.event_type == "study"
+                )
+                if both_fixed:
+                    slots, first_hm = _suggest_free_slots_for_event(nw, events, travel_lookup=travel_map)
+                    details.append(
+                        SavedConflictDetail(
+                            saved_event=sv,
+                            new_event=nw,
+                            issue_kind="fixed_overlap",
+                            issue_vi="trùng trực tiếp khung giờ cố định với lịch đang lưu",
+                            suggested_slots_vi=slots,
+                            suggested_start_hhmm=first_hm,
+                        )
+                    )
+                else:
+                    details.append(
+                        SavedConflictDetail(
+                            saved_event=sv,
+                            new_event=nw,
+                            issue_kind="overlap",
+                            issue_vi="bị trùng giờ với lịch đang lưu",
+                        )
+                    )
+                continue
+
+            first_ev, second_ev = (sv, nw) if sv.end_at <= nw.start_at else (nw, sv)
+            gap_min = (second_ev.start_at - first_ev.end_at).total_seconds() / 60.0
+            if gap_min > 180.0:
+                continue
+            t_mv = resolve_travel_minutes(first_ev.location_id, second_ev.location_id, travel_map)
+            req_rest = 60.0 if first_ev.is_heavy_study else 45.0
+            if t_mv is None and first_ev.location_id and second_ev.location_id:
+                seen_pairs.add(pair_key)
+                details.append(
+                    SavedConflictDetail(
+                        saved_event=sv,
+                        new_event=nw,
+                        issue_kind="missing_travel",
+                        issue_vi=(
+                            f"sát giờ lịch đang lưu ở hai địa điểm khác nhau "
+                            f"('{first_ev.location_id}' và '{second_ev.location_id}', chỉ cách nhau {gap_min:.0f} phút)"
+                        ),
+                    )
+                )
+            elif (gap_min - (t_mv or 0.0)) < req_rest:
+                seen_pairs.add(pair_key)
+                issue_parts: list[str] = []
+                if (t_mv or 0.0) > 0 and gap_min < (t_mv or 0.0):
+                    issue_parts.append(f"không đủ {t_mv:.0f} phút di chuyển (chỉ có {gap_min:.0f} phút trống)")
+                avail_rest = max(0.0, gap_min - (t_mv or 0.0))
+                issue_parts.append(f"thiếu thời gian nghỉ (chỉ còn {avail_rest:.0f} phút, cần {req_rest:.0f} phút)")
+                details.append(
+                    SavedConflictDetail(
+                        saved_event=sv,
+                        new_event=nw,
+                        issue_kind="tight_gap",
+                        issue_vi=" và ".join(issue_parts),
+                    )
+                )
+
+    return details
+
+
 @dataclass
 class AgentResponse:
     """Structured end-to-end decision output awaiting user confirmation."""
@@ -186,6 +347,9 @@ class TimeManagerController:
         history: list[dict[str, str]] | None = None,
         recurrence_note: str = "",
         is_advisory: bool = False,
+        saved_event_ids: set[str] | None = None,
+        new_event_ids: set[str] | None = None,
+        duplicate_saved_pairs: list[tuple[ScheduleEvent, ScheduleEvent]] | None = None,
     ) -> AgentResponse:
         """Run full Hybrid AI pipeline without mutating DB until user confirms."""
         graph, _ = build_conflict_graph(events, travel_lookup=self.travel_lookup)
@@ -197,6 +361,28 @@ class TimeManagerController:
             consecutive_active_days=max_streak,
             total_weekly_hours=max_wk_hours,
         )
+        saved_conflicts = _detect_saved_vs_new_conflicts(
+            events=events,
+            saved_event_ids=saved_event_ids or set(),
+            new_event_ids=new_event_ids or set(),
+            duplicate_saved_pairs=duplicate_saved_pairs or [],
+            travel_lookup=self.travel_lookup,
+        )
+        for sc in saved_conflicts:
+            if sc.issue_kind == "duplicate":
+                violations.append(
+                    RuleViolation(
+                        rule_id="R01",
+                        conclusion="HardConflict",
+                        severity="WARNING",
+                        involved_events=[sc.saved_event.event_id],
+                        message=(
+                            f"Lịch mới '{sc.new_event.title}' ({sc.new_event.start_at.strftime('%d/%m %H:%M')}–"
+                            f"{sc.new_event.end_at.strftime('%H:%M')}) trùng lặp y hệt với lịch đang lưu."
+                        ),
+                        trace=["DuplicateSavedEvent -> HardConflict"],
+                    )
+                )
         overload_before = self._predict_overload(student_id, events, week=week, focus_dates=focus_dates)
 
         fixed_events = [e for e in events if e.is_fixed or e.event_type == "study"]
@@ -251,6 +437,7 @@ class TimeManagerController:
             history=history,
             recurrence_note=recurrence_note,
             is_advisory=is_advisory,
+            saved_conflicts=saved_conflicts,
         )
         return AgentResponse(
             student_id=student_id,
@@ -289,11 +476,24 @@ class TimeManagerController:
         history: list[dict[str, str]] | None = None,
         recurrence_note: str = "",
         is_advisory: bool = False,
+        saved_conflicts: list[SavedConflictDetail] | None = None,
     ) -> str:
         pair = _extract_missing_travel_pair(violations) if awaiting_travel else None
+        sc_list = list(saved_conflicts or [])
         lines: list[str] = []
         if recurrence_note and not awaiting_travel and not has_unresolved_conflict:
             lines.append(recurrence_note)
+        if sc_list:
+            for sc in sc_list[:2]:
+                sv, nw = sc.saved_event, sc.new_event
+                sv_txt = f"'{sv.title}' ({sv.start_at.strftime('%d/%m %H:%M')}–{sv.end_at.strftime('%H:%M')})"
+                nw_txt = f"'{nw.title}' ({nw.start_at.strftime('%d/%m %H:%M')}–{nw.end_at.strftime('%H:%M')})"
+                lines.append(f"Lịch mới {nw_txt} đang có vấn đề với lịch đang lưu {sv_txt}: {sc.issue_vi}.")
+                if sc.suggested_slots_vi and sc.issue_kind in ("fixed_overlap", "duplicate"):
+                    lines.append(
+                        f"Đề xuất: bạn có thể chuyển '{nw.title}' sang khung giờ trống {', '.join(sc.suggested_slots_vi)}, "
+                        f"hoặc xóa lịch đang lưu '{sv.title}' nếu muốn thay thế."
+                    )
         if "TimetableCheckRequired" in predicates:
             lines.append(
                 "Phát hiện hai buổi học cố định bị trùng giờ nhau nên hệ thống không thể tự đổi lịch. "
@@ -398,6 +598,7 @@ class TimeManagerController:
             awaiting_travel=awaiting_travel,
             recurrence_note=recurrence_note,
             is_advisory=is_advisory,
+            saved_conflicts=sc_list,
         )
         return render_grounded_reply(
             self.nlg_backend,

@@ -220,6 +220,7 @@ class AnalyzeTextRequest(BaseModel):
     use_gpu: bool = True
     history: list[dict[str, str]] = []
     saved_events: list[dict[str, Any]] = []
+    persisted_event_ids: list[str] = []
     pending_before_events: list[dict[str, Any]] = []
     pending_draft_text: str = ""
     awaiting_travel: bool = False
@@ -558,7 +559,7 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
             "student_id": req.student_id,
             "explanation_vi": (
                 "Xin lỗi, nội dung này nằm ngoài phạm vi của TimeManager AI. "
-                "Tôi chỉ hỗ trợ xếp lịch học – ca làm việc, phát hiện xung đột, kiểm tra thời gian nghỉ/di chuyển và dự báo quá tải tuần. "
+                "Mình chỉ hỗ trợ xếp lịch học – ca làm việc, phát hiện xung đột, kiểm tra thời gian nghỉ/di chuyển và dự báo quá tải tuần. "
                 "Bạn hãy nhập lịch kèm khung giờ hoặc đặt câu hỏi về lịch trình của mình nhé."
             ),
         }
@@ -835,12 +836,23 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
 
     base_context_raw = req.pending_before_events if (is_travel_followup and req.pending_before_events) else req.saved_events
     saved_objs = _validate_event_list(list(base_context_raw))
+    persisted_id_set = (
+        set(req.persisted_event_ids)
+        if req.persisted_event_ids
+        else {e.event_id for e in saved_objs}
+    )
     seen_eids = {e.event_id for e in saved_objs}
-    seen_keys = {(e.title.strip().lower(), e.start_at, e.end_at) for e in saved_objs}
+    saved_by_key = {(e.title.strip().lower(), e.start_at, e.end_at): e for e in saved_objs}
+    seen_keys = set(saved_by_key.keys())
     merged_events = list(saved_objs)
+    new_event_ids: set[str] = set()
+    duplicate_saved_pairs: list[tuple[ScheduleEvent, ScheduleEvent]] = []
     for idx, ev in enumerate(parsed, start=1):
         key = (ev.title.strip().lower(), ev.start_at, ev.end_at)
         if key in seen_keys:
+            existing_ev = saved_by_key.get(key)
+            if existing_ev is not None and existing_ev.event_id in persisted_id_set:
+                duplicate_saved_pairs.append((existing_ev, ev))
             continue
         seen_keys.add(key)
         if ev.event_id in seen_eids:
@@ -849,6 +861,7 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
                 new_eid = f"{new_eid}_X"
             ev = ev.model_copy(update={"event_id": new_eid})
         seen_eids.add(ev.event_id)
+        new_event_ids.add(ev.event_id)
         merged_events.append(ev)
 
     focus_dates = {ev.start_at.date() for ev in parsed} if parsed else None
@@ -880,6 +893,9 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
         history=None,
         recurrence_note=recurrence_note,
         is_advisory=is_advisory,
+        saved_event_ids=persisted_id_set,
+        new_event_ids=new_event_ids,
+        duplicate_saved_pairs=duplicate_saved_pairs,
     )
     if not focus_dates and resp.violations:
         ev_by_id = {ev.event_id: ev for ev in merged_events}

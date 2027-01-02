@@ -2,10 +2,23 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import re
 from typing import Any
 
 from src.perception.schemas import OverloadPrediction, RuleViolation, ScheduleEvent, SolverResult
+
+
+@dataclass(frozen=True)
+class SavedConflictDetail:
+    """Structured conflict between an event persisted in DB and a newly entered event."""
+
+    saved_event: ScheduleEvent
+    new_event: ScheduleEvent
+    issue_kind: str  # "duplicate" | "fixed_overlap" | "overlap" | "tight_gap" | "missing_travel"
+    issue_vi: str
+    suggested_slots_vi: tuple[str, ...] = ()
+    suggested_start_hhmm: str | None = None
 
 RISK_LABELS_VI = {0: "Thấp", 1: "Trung bình", 2: "Cao"}
 
@@ -23,6 +36,7 @@ _BASE_PERSONA_RULES = (
     "Bạn là TimeManager AI, trợ lý xếp lịch học và ca làm việc cho sinh viên, trò chuyện trực tiếp bằng tiếng Việt tự nhiên (luôn xưng 'mình' - 'bạn', không xưng 'tôi'). "
     "Hãy viết câu trả lời ngắn gọn 2-3 câu, thân thiện, đi thẳng vào vấn đề và chỉ dựa 100% vào mục 'Dữ liệu sự thật từ hệ thống' bên dưới. "
     "TUYỆT ĐỐI KHÔNG lặp lại nguyên văn câu hỏi, KHÔNG viết các nhãn máy móc như 'Tin nhắn của bạn:', 'Trả lời:', 'Ghi chú hệ thống:', "
+    "KHÔNG nhắc tên thuật toán nội bộ như 'CP-SAT', 'XGBoost', 'SHAP', 'R01' trong lời trò chuyện với sinh viên, "
     "KHÔNG dùng Markdown (** hay ##), KHÔNG emoji, KHÔNG ký tự tiếng Trung/Nhật/Hàn. "
     "TUYỆT ĐỐI KHÔNG bịa thêm hoạt động cũ, KHÔNG bịa khoảng cách km, KHÔNG gọi hoạt động cá nhân là đi làm, "
     "KHÔNG liệt kê dài dòng từng ngày lặp lẻ tẻ (chỉ nêu gọn theo thứ và khoảng ngày), và KHÔNG đổi kết quả tính toán từ hệ thống."
@@ -194,6 +208,7 @@ def build_schedule_nlg_spec(
     awaiting_travel: bool = False,
     recurrence_note: str = "",
     is_advisory: bool = False,
+    saved_conflicts: list[SavedConflictDetail] | None = None,
 ) -> tuple[str, list[str], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     """Convert deterministic pipeline outputs into (task_instruction, facts, required_all, required_any, forbidden)."""
     facts: list[str] = []
@@ -210,6 +225,34 @@ def build_schedule_nlg_spec(
     if recurrence_note:
         facts.append(recurrence_note)
 
+    sc_list = list(saved_conflicts or [])
+    if sc_list:
+        for sc in sc_list[:3]:
+            sv = sc.saved_event
+            nw = sc.new_event
+            sv_desc = (
+                f"'{sv.title}' ({_WEEKDAY_VI[sv.start_at.weekday()]} {sv.start_at.strftime('%d/%m')}, "
+                f"{sv.start_at.strftime('%H:%M')}–{sv.end_at.strftime('%H:%M')}"
+                f"{', tại ' + sv.location_id if sv.location_id else ''})"
+            )
+            nw_desc = (
+                f"'{nw.title}' ({_WEEKDAY_VI[nw.start_at.weekday()]} {nw.start_at.strftime('%d/%m')}, "
+                f"{nw.start_at.strftime('%H:%M')}–{nw.end_at.strftime('%H:%M')}"
+                f"{', tại ' + nw.location_id if nw.location_id else ''})"
+            )
+            slot_hint = (
+                f" Khung giờ trống gợi ý: {', '.join(sc.suggested_slots_vi)}."
+                if sc.suggested_slots_vi
+                else ""
+            )
+            facts.append(
+                f"XUNG ĐỘT VỚI LỊCH ĐANG LƯU TRONG CSDL: Lịch đang lưu {sv_desc} vs Lịch mới {nw_desc} "
+                f"-> Vấn đề: {sc.issue_vi}.{slot_hint}"
+            )
+            if sc.suggested_start_hhmm:
+                required_all.append(sc.suggested_start_hhmm)
+        required_any.extend(["đang lưu", "đã lưu", "lịch cũ", "csdl"])
+
     if awaiting_travel:
         if missing_travel_pair is not None:
             loc_a, loc_b = missing_travel_pair
@@ -217,8 +260,13 @@ def build_schedule_nlg_spec(
                 f"Thiếu thông tin thời gian di chuyển từ '{loc_a}' sang '{loc_b}'. "
                 "Hệ thống tạm chưa đề xuất lịch mới cho tới khi sinh viên báo số phút đi lại."
             )
+            saved_prefix = (
+                "Nhắc rõ lịch đang lưu trong CSDL và lịch mới vừa nhập đang sát giờ nhau ở hai địa điểm khác nhau, rồi "
+                if sc_list
+                else ""
+            )
             task = (
-                f"Nhắc gọn hai địa điểm '{loc_a}' và '{loc_b}' rồi hỏi sinh viên đi giữa hai nơi đó mất khoảng bao nhiêu phút "
+                f"{saved_prefix}nhắc gọn hai địa điểm '{loc_a}' và '{loc_b}' rồi hỏi sinh viên đi giữa hai nơi đó mất khoảng bao nhiêu phút "
                 "trong 1-2 câu tự nhiên (gợi ý nhắn số phút, ví dụ 25 phút). Không đoán km, không hỏi lưu lịch."
             )
         else:
@@ -259,12 +307,19 @@ def build_schedule_nlg_spec(
         facts.append("Không phát hiện xung đột trùng giờ hay thiếu thời gian nghỉ.")
 
     if has_unresolved_conflict:
-        facts.append("Chưa thể tạo lịch đề xuất hợp lệ không trùng giờ; cần sinh viên kiểm tra lại thời khóa biểu hoặc đổi khung giờ.")
+        facts.append("Chưa thể tạo lịch đề xuất hợp lệ không trùng giờ; cần sinh viên chọn đổi khung giờ hoặc xóa/thay lịch cũ.")
         forbidden.extend(["bạn có muốn lưu", "lưu lịch này không"])
-        task = (
-            "Thông báo rõ nguyên nhân trùng lịch cố định hoặc chưa thể xếp lịch hợp lệ trong 2-3 câu tự nhiên, "
-            "đề nghị sinh viên kiểm tra lại thời khóa biểu hoặc đổi khung giờ. Không hỏi lưu lịch."
-        )
+        if sc_list:
+            task = (
+                "Nhắc rõ tên + khung giờ của lịch ĐANG LƯU và lịch MỚI vừa nhập, chỉ rõ vấn đề trùng giờ cố định giữa hai lịch, "
+                "rồi đưa ra đề xuất cụ thể (nêu đúng khung giờ trống gợi ý từ hệ thống hoặc gợi ý xóa lịch đang lưu nếu muốn thay thế) "
+                "trong 2-4 câu tự nhiên. Không hỏi lưu lịch."
+            )
+        else:
+            task = (
+                "Thông báo rõ nguyên nhân trùng lịch cố định hoặc chưa thể xếp lịch hợp lệ trong 2-3 câu tự nhiên, "
+                "đề nghị sinh viên kiểm tra lại thời khóa biểu hoặc đổi khung giờ. Không hỏi lưu lịch."
+            )
     elif solver_result is not None and solver_result.status in ("OPTIMAL", "FEASIBLE") and solver_result.selected_shift_ids:
         chosen_by_id = {ev.event_id: ev for ev in proposed_events}
         shift_descs: list[str] = []
@@ -277,16 +332,28 @@ def build_schedule_nlg_spec(
                 required_all.append(s_hm)
             else:
                 shift_descs.append(sid)
-        facts.append("Đề xuất điều chỉnh từ bộ giải CP-SAT: " + ", ".join(shift_descs) + ".")
-        task = (
-            "Giải thích ngắn gọn trong 2-3 câu tự nhiên lý do cần điều chỉnh (thiếu giờ nghỉ/di chuyển), "
-            "nêu rõ khung giờ đề xuất mới từ CP-SAT (giữ đúng mốc giờ bắt đầu–kết thúc), "
-            "cho biết mức áp lực từ XGBoost và hỏi nhẹ sinh viên có muốn lưu lịch này không."
-        )
+        facts.append("Đề xuất điều chỉnh khung giờ tối ưu: " + ", ".join(shift_descs) + ".")
+        if sc_list:
+            task = (
+                "Nhắc rõ lịch ĐANG LƯU và lịch MỚI vừa nhập đang gặp vấn đề gì (trùng giờ / thiếu nghỉ / thiếu di chuyển), "
+                "nêu rõ khung giờ đề xuất mới (giữ đúng mốc giờ bắt đầu–kết thúc, không nêu tên thuật toán nội bộ), "
+                "cho biết mức áp lực tuần và hỏi nhẹ sinh viên có muốn lưu lịch này không trong 2-4 câu tự nhiên."
+            )
+        else:
+            task = (
+                "Giải thích ngắn gọn trong 2-3 câu tự nhiên lý do cần điều chỉnh (thiếu giờ nghỉ/di chuyển), "
+                "nêu rõ khung giờ đề xuất mới (giữ đúng mốc giờ bắt đầu–kết thúc, không nêu tên thuật toán nội bộ), "
+                "cho biết mức áp lực tuần và hỏi nhẹ sinh viên có muốn lưu lịch này không."
+            )
     elif solver_result is not None:
-        facts.append("Bộ giải CP-SAT chưa tìm thấy khung giờ thay thế khác không bị trùng lịch.")
+        facts.append("Hệ thống chưa tìm thấy khung giờ thay thế khác không bị trùng lịch.")
         task = (
-            "Thông báo ngắn gọn trong 2-3 câu tự nhiên về tình trạng lịch, nêu rõ chưa có khung giờ thay thế phù hợp và mức áp lực XGBoost."
+            "Thông báo ngắn gọn trong 2-3 câu tự nhiên về tình trạng lịch, nêu rõ chưa có khung giờ thay thế phù hợp và mức áp lực tuần."
+        )
+    elif sc_list and all(sc.issue_kind == "duplicate" for sc in sc_list):
+        task = (
+            "Nhắc rõ lịch mới sinh viên vừa nhập bị trùng y hệt với lịch ĐANG LƯU trong CSDL, "
+            "đề xuất giữ nguyên lịch đã lưu hoặc chọn khung giờ/ngày khác trong 2-3 câu tự nhiên."
         )
     else:
         task = (
