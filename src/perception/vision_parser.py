@@ -2,13 +2,68 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+import json
 from pathlib import Path
+import re
+import tempfile
 from typing import Any, Protocol
 
 from src.perception.schemas import ScheduleEvent
-from src.perception.text_parser import QwenTextBackend, TextLLMBackend, _strip_code_fences, parse_schedule_text
+from src.perception.text_parser import (
+    QwenTextBackend,
+    TextLLMBackend,
+    _strip_code_fences,
+    current_week_monday,
+    parse_schedule_text,
+)
+
+TZ_VN = timezone(timedelta(hours=7))
+
+# Standard Vietnamese university (HUTECH) period start/end clock times
+_PERIOD_START: dict[int, tuple[int, int]] = {
+    1: (6, 40),
+    2: (7, 30),
+    3: (8, 20),
+    4: (9, 10),
+    5: (10, 0),
+    6: (10, 50),
+    7: (12, 30),
+    8: (13, 20),
+    9: (14, 10),
+    10: (15, 0),
+    11: (15, 50),
+    12: (16, 40),
+    13: (18, 0),
+    14: (18, 45),
+    15: (19, 30),
+}
+_PERIOD_END: dict[int, tuple[int, int]] = {
+    1: (7, 30),
+    2: (8, 20),
+    3: (9, 10),
+    4: (10, 0),
+    5: (10, 50),
+    6: (11, 40),
+    7: (13, 20),
+    8: (14, 10),
+    9: (15, 0),
+    10: (15, 50),
+    11: (16, 40),
+    12: (17, 30),
+    13: (18, 45),
+    14: (19, 30),
+    15: (20, 15),
+}
+
+_WEEKDAY_HEADER_RE = re.compile(r"^(?:thứ\s*([2-7])|(chủ\s*nhật|cn))\b", re.IGNORECASE)
+_GRID_LINE_RE = re.compile(r"^\[(Thứ\s*([2-7])|Chủ\s*nhật)\]\s*(.+)$", re.IGNORECASE)
+_EXPLICIT_HHMM_RANGE_RE = re.compile(r"(\d{1,2})[:hg](\d{2})\s*[-–]\s*(\d{1,2})[:hg](\d{2})", re.IGNORECASE)
+_PERIOD_RANGE_RE = re.compile(r"tiết\s*[:.]?\s*(\d{1,2})\s*[-–]\s*(\d{1,2})", re.IGNORECASE)
+_ROOM_RE = re.compile(r"phòng\s*[:.]?\s*([A-Za-z0-9][A-Za-z0-9._/\-]{1,20})", re.IGNORECASE)
+_STANDALONE_ROOM_RE = re.compile(r"\b([A-Z]\d?-\d{2}\.\d{2}(?:/\d+)?)\b")
+_AXIS_NOISE_RE = re.compile(r"^(?:tiết\s*\d{1,2}|06:40\s*[-–]\s*07:30)$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -45,25 +100,242 @@ class OcrEngine(Protocol):
         ...
 
 
+def _parse_weekday_header(text: str) -> tuple[int, str] | None:
+    """Return (day_num 2..8, canonical label) if text is a timetable weekday header."""
+    cleaned = re.sub(r"\s+", " ", text.strip())
+    if len(cleaned) > 18:
+        return None
+    m = _WEEKDAY_HEADER_RE.match(cleaned)
+    if not m:
+        return None
+    if m.group(1):
+        d = int(m.group(1))
+        return d, f"Thứ {d}"
+    return 8, "Chủ nhật"
+
+
+def format_ocr_grid_lines(detections: list[tuple[Any, str, float]]) -> list[str]:
+    """Reconstruct column-aware '[Thứ N] ...' lines from EasyOCR detail=1 bounding boxes.
+
+    For university timetable grids (>= 2 weekday headers), strips the left period axis
+    ('Tiết 1 06:40-07:30') and groups cells strictly under their weekday column.
+    Falls back to flat reading order for non-grid shift lists.
+    """
+    boxes: list[dict[str, Any]] = []
+    for bbox, text, conf in detections:
+        clean = str(text or "").strip()
+        if not clean or float(conf) < 0.12:
+            continue
+        xs = [float(pt[0]) for pt in bbox]
+        ys = [float(pt[1]) for pt in bbox]
+        boxes.append(
+            {
+                "text": clean,
+                "x0": min(xs),
+                "x1": max(xs),
+                "y0": min(ys),
+                "y1": max(ys),
+                "cx": (min(xs) + max(xs)) / 2.0,
+                "cy": (min(ys) + max(ys)) / 2.0,
+                "h": max(1.0, max(ys) - min(ys)),
+            }
+        )
+    if not boxes:
+        return []
+
+    raw_headers: list[dict[str, Any]] = []
+    for b in boxes:
+        parsed = _parse_weekday_header(b["text"])
+        if parsed is not None:
+            raw_headers.append({**b, "day_num": parsed[0], "day_label": parsed[1]})
+
+    headers: list[dict[str, Any]] = []
+    if raw_headers:
+        min_hy = min(h["y0"] for h in raw_headers)
+        max_hh = max(h["h"] for h in raw_headers)
+        top_band = [h for h in raw_headers if h["y0"] <= min_hy + max(45.0, max_hh * 2.5)]
+        seen_days: set[int] = set()
+        for h in sorted(top_band, key=lambda item: item["cx"]):
+            if h["day_num"] not in seen_days:
+                seen_days.add(h["day_num"])
+                headers.append(h)
+
+    if len(headers) < 2:
+        ordered = sorted(boxes, key=lambda b: (round(b["y0"] / 16.0), b["x0"]))
+        return [b["text"] for b in ordered]
+
+    header_bottom = max(h["y1"] for h in headers)
+    col_gaps = [headers[i + 1]["cx"] - headers[i]["cx"] for i in range(len(headers) - 1)]
+    col_width = max(60.0, sorted(col_gaps)[len(col_gaps) // 2])
+    left_axis_cut = headers[0]["cx"] - col_width * 0.50
+
+    heights = sorted(b["h"] for b in boxes)
+    median_h = heights[len(heights) // 2]
+
+    by_col: dict[int, list[dict[str, Any]]] = {h["day_num"]: [] for h in headers}
+    for b in boxes:
+        if b["cy"] <= header_bottom + 2.0 or b["cx"] < left_axis_cut:
+            continue
+        nearest = min(headers, key=lambda h: abs(b["cx"] - h["cx"]))
+        if abs(b["cx"] - nearest["cx"]) <= col_width * 0.58:
+            by_col[nearest["day_num"]].append(b)
+
+    formatted: list[str] = []
+    for h in headers:
+        col_boxes = sorted(by_col[h["day_num"]], key=lambda b: (b["y0"], b["x0"]))
+        if not col_boxes:
+            continue
+        blocks: list[list[dict[str, Any]]] = [[col_boxes[0]]]
+        for b in col_boxes[1:]:
+            prev = blocks[-1][-1]
+            v_gap = b["y0"] - prev["y1"]
+            prev_ends_card = bool(re.search(r"điểm\s*danh", prev["text"], re.IGNORECASE))
+            if v_gap > max(26.0, median_h * 2.2) or (prev_ends_card and v_gap > median_h * 0.4):
+                blocks.append([b])
+            else:
+                blocks[-1].append(b)
+        for blk in blocks:
+            parts = [item["text"] for item in blk if not _AXIS_NOISE_RE.match(item["text"])]
+            if parts:
+                formatted.append(f"[{h['day_label']}] " + " | ".join(parts))
+    return formatted
+
+
+def parse_ocr_grid_events(
+    lines: list[str],
+    student_id: str = "SV001",
+    base_date: str | None = None,
+) -> list[ScheduleEvent]:
+    """Fast deterministic parser (<5 ms) for structured '[Thứ N] ...' timetable grid blocks."""
+    resolved_base = base_date or current_week_monday().isoformat()
+    base_day = datetime.strptime(resolved_base, "%Y-%m-%d").replace(tzinfo=TZ_VN)
+    events: list[ScheduleEvent] = []
+
+    for idx, line in enumerate(lines, start=1):
+        m = _GRID_LINE_RE.match(line.strip())
+        if not m:
+            continue
+        day_num = int(m.group(2)) if m.group(2) else 8
+        body = m.group(3).strip()
+
+        sh = sm = eh = em = None
+        tm = _EXPLICIT_HHMM_RANGE_RE.search(body)
+        if tm:
+            sh, sm, eh, em = int(tm.group(1)), int(tm.group(2)), int(tm.group(3)), int(tm.group(4))
+        else:
+            pm = _PERIOD_RANGE_RE.search(body)
+            if pm:
+                p_start, p_end = int(pm.group(1)), int(pm.group(2))
+                if p_start in _PERIOD_START and p_end in _PERIOD_END:
+                    sh, sm = _PERIOD_START[p_start]
+                    eh, em = _PERIOD_END[p_end]
+        if sh is None or eh is None:
+            continue
+
+        room_m = _ROOM_RE.search(body) or _STANDALONE_ROOM_RE.search(body)
+        location_id = room_m.group(1).strip(" .,;") if room_m else None
+
+        segments = [seg.strip() for seg in body.split("|") if seg.strip()]
+        title_parts: list[str] = []
+        for seg in segments:
+            if re.match(
+                r"^(?:nhóm|phòng|tiết|hk\d|điểm\s*danh|thay\s*giảng\s*viên|\d{1,2}[:hg]\d{2})",
+                seg,
+                re.IGNORECASE,
+            ):
+                break
+            title_parts.append(seg)
+            if len(title_parts) >= 2:
+                break
+        raw_title = " ".join(title_parts) if title_parts else segments[0]
+        raw_title = re.sub(r"\s*[-–]\s*[A-Z]{2,5}\d{2,4}\b.*$", "", raw_title).strip(" -|:,.")
+        title = raw_title[:65] or "Môn học"
+
+        d_offset = 6 if day_num in (1, 8) else max(0, day_num - 2)
+        day_dt = base_day + timedelta(days=d_offset)
+        start_dt = day_dt.replace(hour=sh % 24, minute=sm)
+        end_dt = day_dt.replace(hour=eh % 24, minute=em)
+        if end_dt <= start_dt:
+            end_dt += timedelta(days=1)
+
+        events.append(
+            ScheduleEvent(
+                event_id=f"IMG_{day_dt.strftime('%Y%m%d')}_{idx}",
+                student_id=student_id,
+                title=title,
+                event_type="study",
+                start_at=start_dt,
+                end_at=end_dt,
+                difficulty=4 if any(k in title.lower() for k in ("bảo mật", "trí tuệ", "thực hành", "ctdl")) else 3,
+                location_id=location_id,
+                is_fixed=True,
+                priority=1,
+                source="vision_parser",
+                status="draft",
+            )
+        )
+    return events
+
+
+def _preprocess_image_for_ocr(image_path: Path) -> tuple[str, Path | None]:
+    """Resize huge screenshots and invert dark-mode timetables for faster, sharper EasyOCR."""
+    try:
+        from PIL import Image, ImageOps, ImageStat
+
+        with Image.open(image_path) as raw_img:
+            img = raw_img.convert("RGB")
+            max_side = 1400
+            if max(img.size) > max_side:
+                ratio = max_side / float(max(img.size))
+                new_size = (max(1, int(img.width * ratio)), max(1, int(img.height * ratio)))
+                img = img.resize(new_size, Image.Resampling.LANCZOS)
+            gray_mean = ImageStat.Stat(img.convert("L")).mean[0]
+            if gray_mean < 95.0:
+                img = ImageOps.invert(img)
+            img = ImageOps.autocontrast(img, cutoff=1)
+            with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as tmp:
+                tmp_path = Path(tmp.name)
+            img.save(tmp_path, format="PNG")
+            return str(tmp_path), tmp_path
+    except Exception:
+        return str(image_path), None
+
+
 class EasyOcrEngine:
-    """Lazy-loaded EasyOCR wrapper for Vietnamese/English shift tables."""
+    """Lazy-loaded EasyOCR wrapper with spatial grid reconstruction and dark-mode preprocessing."""
 
     def __init__(self, languages: tuple[str, ...] = ("vi", "en")) -> None:
         self.languages = languages
         self._reader: Any = None
 
-    def extract_lines(self, image_path: Path) -> list[str]:
-        """Extract text lines from image using EasyOCR."""
+    def ensure_loaded(self) -> None:
+        """Preload EasyOCR reader weights onto GPU/CPU."""
         if self._reader is None:
             import easyocr
 
             self._reader = easyocr.Reader(list(self.languages), gpu=True)
-        results = self._reader.readtext(str(image_path), detail=0, paragraph=False)
-        return [str(line).strip() for line in results if str(line).strip()]
+
+    def extract_lines(self, image_path: Path) -> list[str]:
+        """Extract column-aware text lines from image using EasyOCR detail=1."""
+        self.ensure_loaded()
+        ocr_input, tmp_path = _preprocess_image_for_ocr(image_path)
+        try:
+            detections = self._reader.readtext(
+                ocr_input,
+                detail=1,
+                paragraph=False,
+                canvas_size=1280,
+                mag_ratio=1.0,
+                batch_size=16,
+            )
+        finally:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
+        return format_ocr_grid_lines(detections)
 
 
 class OcrQwenAdapter:
-    """Default Colab T4 adapter: OCR table extraction + Qwen3-4B-Instruct-2507 normalization."""
+    """Default Colab T4 adapter: spatial OCR + deterministic grid fast-path + Qwen3-4B fallback."""
 
     backend_name = "ocr_qwen3_4b"
 
@@ -82,19 +354,32 @@ class OcrQwenAdapter:
         student_id: str,
         base_date: str | None = None,
     ) -> VisionParseResult:
-        """Run OCR on image_path, filter for target_person via Qwen3-4B, and validate JSON."""
+        """Run OCR on image_path, use fast deterministic grid parsing when possible, else Qwen3-4B."""
         path = Path(image_path)
         if not path.exists():
             raise FileNotFoundError(f"Schedule image not found: {path}")
 
         lines = self.ocr_engine.extract_lines(path)
         ocr_text = "\n".join(lines)
+
+        fast_events = parse_ocr_grid_events(lines, student_id=student_id, base_date=base_date)
+        if fast_events:
+            return VisionParseResult(
+                backend_name=self.backend_name,
+                target_person=target_person,
+                events=fast_events,
+                raw_ocr_text=ocr_text,
+                valid_json=True,
+            )
+
         prompt = (
-            f"Từ nội dung OCR bảng lịch học / phân ca sau, hãy trích xuất TẤT CẢ các buổi học ('study') và ca làm ('work') "
-            f"(bỏ qua 'OFF'; nếu là bảng nhiều nhân viên thì chỉ lấy của '{target_person}', nếu là lịch cá nhân thì lấy toàn bộ các dòng). "
-            f"Trả về JSON array ngắn gọn, mỗi phần tử chỉ gồm các khóa: "
-            f"title, type ('study'|'work'), days (mảng số thứ trong tuần: 2..7, CN=8), "
-            f"start ('HH:MM' 24h), end ('HH:MM' 24h), diff (1-5 hoặc null), loc (địa điểm thật đọc được trong bảng hoặc null), fixed (true nếu là học, false nếu là ca làm).\n\nOCR:\n{ocr_text}"
+            f"Từ nội dung OCR bảng lịch học / thời khóa biểu / phân ca sau, hãy trích xuất TẤT CẢ các buổi học ('study') và ca làm ('work') "
+            f"(bỏ qua 'OFF' và bỏ qua hoàn toàn cột trục tiết học bên trái như 'Tiết 1 06:40-07:30', 'Tiết 2 07:30-08:20'). "
+            f"Nếu là bảng nhiều nhân viên thì chỉ lấy của '{target_person}', nếu là thời khóa biểu cá nhân thì lấy toàn bộ các môn. "
+            f"Chỉ lấy khung giờ thật ghi trong từng ô môn học (vd '07:30-11:40', '12:30-16:40') hoặc quy đổi Tiết 2-6 -> 07:30-11:40, Tiết 7-11 -> 12:30-16:40. "
+            f"Gắn đúng days theo thẻ [Thứ N] của từng dòng, KHÔNG gộp các thứ trống vào cùng 1 môn. "
+            f"Trả về JSON array ngắn gọn gồm các khóa: title, type ('study'|'work'), days (mảng 2..7, CN=8), "
+            f"start ('HH:MM'), end ('HH:MM'), diff (1-5 hoặc null), loc (mã phòng/địa điểm thật hoặc null), fixed (true nếu học, false nếu làm).\n\nOCR:\n{ocr_text}"
         )
         events = parse_schedule_text(
             prompt,

@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
+import re
 from typing import Any
 
 import pandas as pd
 
+from src.agent.nlg import build_schedule_nlg_spec, render_grounded_reply
 from src.database.repository import ScheduleRepository
 from src.graph.conflict_graph import build_conflict_graph
 from src.graph.greedy_coloring import ColoringResult, greedy_color_graph
@@ -49,6 +53,63 @@ FEATURE_LABELS_VI: dict[str, str] = {
     "weekly_load_change": "Mức tăng tải so với tuần trước",
 }
 
+_TRAVEL_PAIR_RE = re.compile(r"từ\s+'([^']+)'\s+đến\s+'([^']+)'", re.IGNORECASE)
+
+
+def _group_events_by_iso_week(events: list[ScheduleEvent]) -> dict[tuple[int, int], list[ScheduleEvent]]:
+    by_week: dict[tuple[int, int], list[ScheduleEvent]] = defaultdict(list)
+    for ev in events:
+        iso = ev.start_at.date().isocalendar()
+        by_week[(iso.year, iso.week)].append(ev)
+    return by_week
+
+
+def _select_representative_week(
+    events: list[ScheduleEvent],
+    focus_dates: set[date] | None = None,
+) -> list[ScheduleEvent]:
+    """Pick a single representative ISO week so multi-week recurring events do not inflate XGBoost load."""
+    if not events:
+        return []
+    by_week = _group_events_by_iso_week(events)
+    if len(by_week) <= 1:
+        return events
+    if focus_dates:
+        focus_weeks = {(d.isocalendar().year, d.isocalendar().week) for d in focus_dates}
+        matching = [wk_evs for wk, wk_evs in by_week.items() if wk in focus_weeks]
+        if matching:
+            return max(matching, key=lambda wk_evs: sum(e.duration_minutes for e in wk_evs))
+    return max(by_week.values(), key=lambda wk_evs: sum(e.duration_minutes for e in wk_evs))
+
+
+def _max_weekly_streak_and_hours(events: list[ScheduleEvent]) -> tuple[int, float]:
+    """Compute max consecutive active days and max total hours within any single ISO week."""
+    by_week = _group_events_by_iso_week(events)
+    max_streak = 0
+    max_hours = 0.0
+    for wk_evs in by_week.values():
+        active_dates = sorted({ev.start_at.date() for ev in wk_evs})
+        streak = 0
+        prev_d = None
+        for d in active_dates:
+            streak = streak + 1 if (prev_d is not None and (d - prev_d).days == 1) else 1
+            max_streak = max(max_streak, streak)
+            prev_d = d
+        wk_hours = sum(ev.duration_minutes / 60.0 for ev in wk_evs)
+        max_hours = max(max_hours, wk_hours)
+    return max_streak, max_hours
+
+
+def _extract_missing_travel_pair(violations: list[RuleViolation]) -> tuple[str, str] | None:
+    """Extract first (origin, destination) pair from MissingTravelTimeClarification messages."""
+    for v in violations:
+        if v.conclusion != "MissingTravelTimeClarification":
+            continue
+        m = _TRAVEL_PAIR_RE.search(v.message)
+        if m:
+            return m.group(1), m.group(2)
+    return None
+
 
 @dataclass
 class AgentResponse:
@@ -64,6 +125,7 @@ class AgentResponse:
     explanation_vi: str
     requires_confirmation: bool = True
     has_unresolved_conflict: bool = False
+    awaiting_travel: bool = False
 
 
 class TimeManagerController:
@@ -93,11 +155,13 @@ class TimeManagerController:
         student_id: str,
         events: list[ScheduleEvent],
         week: int = 1,
+        focus_dates: set[date] | None = None,
     ) -> OverloadPrediction | None:
         model = self._get_xgb_model()
         if model is None:
             return None
-        feats = extract_weekly_features(events, travel_lookup=self.travel_lookup)
+        week_events = _select_representative_week(events, focus_dates=focus_dates)
+        feats = extract_weekly_features(week_events, travel_lookup=self.travel_lookup)
         row_df = pd.DataFrame([feats])[WEEKLY_FEATURE_COLUMNS]
         probs = model.predict_proba(row_df)[0]
         pred_cls = 2 if float(probs[2]) >= 0.30 else int(probs[:2].argmax())
@@ -117,12 +181,23 @@ class TimeManagerController:
         available_shifts: list[WorkShiftCandidate] | None = None,
         target_shifts: int = 1,
         week: int = 1,
+        focus_dates: set[date] | None = None,
+        user_message: str = "",
+        history: list[dict[str, str]] | None = None,
+        recurrence_note: str = "",
+        is_advisory: bool = False,
     ) -> AgentResponse:
         """Run full Hybrid AI pipeline without mutating DB until user confirms."""
         graph, _ = build_conflict_graph(events, travel_lookup=self.travel_lookup)
         coloring = greedy_color_graph(graph, strategy="degree_desc")
-        violations, predicates = run_forward_chaining(events, travel_lookup=self.travel_lookup)
-        overload_before = self._predict_overload(student_id, events, week=week)
+        max_streak, max_wk_hours = _max_weekly_streak_and_hours(events)
+        violations, predicates = run_forward_chaining(
+            events,
+            travel_lookup=self.travel_lookup,
+            consecutive_active_days=max_streak,
+            total_weekly_hours=max_wk_hours,
+        )
+        overload_before = self._predict_overload(student_id, events, week=week, focus_dates=focus_dates)
 
         fixed_events = [e for e in events if e.is_fixed or e.event_type == "study"]
         solver_result: SolverResult | None = None
@@ -130,7 +205,9 @@ class TimeManagerController:
         overload_after = overload_before
 
         has_fixed_overlap = "TimetableCheckRequired" in predicates
-        if available_shifts and not has_fixed_overlap:
+        awaiting_travel = ("MissingTravelTimeClarification" in predicates) and not has_fixed_overlap
+
+        if available_shifts and not has_fixed_overlap and not awaiting_travel:
             solver_result = solve_personal_cpsat(
                 fixed_events=fixed_events,
                 candidates=available_shifts,
@@ -145,7 +222,9 @@ class TimeManagerController:
                     for sid in solver_result.selected_shift_ids
                     if sid in chosen_map
                 ]
-                overload_after = self._predict_overload(student_id, proposed_events, week=week)
+                overload_after = self._predict_overload(
+                    student_id, proposed_events, week=week, focus_dates=focus_dates
+                )
 
         _, proposed_edges = build_conflict_graph(proposed_events, travel_lookup=self.travel_lookup)
         has_remaining_overlap = any(edge.reason == "time_overlap" for edge in proposed_edges)
@@ -153,12 +232,13 @@ class TimeManagerController:
             solver_result.status not in ("OPTIMAL", "FEASIBLE") or solver_result.hard_conflicts > 0
         )
         has_unresolved_conflict = has_fixed_overlap or has_remaining_overlap or solver_infeasible
-        if has_unresolved_conflict:
+        if has_unresolved_conflict or awaiting_travel:
             proposed_events = []
             overload_after = None
 
         explanation = self._format_vietnamese_explanation(
             student_id=student_id,
+            events=events,
             violations=violations,
             predicates=predicates,
             solver_result=solver_result,
@@ -166,6 +246,11 @@ class TimeManagerController:
             overload_before=overload_before,
             overload_after=overload_after,
             has_unresolved_conflict=has_unresolved_conflict,
+            awaiting_travel=awaiting_travel,
+            user_message=user_message,
+            history=history,
+            recurrence_note=recurrence_note,
+            is_advisory=is_advisory,
         )
         return AgentResponse(
             student_id=student_id,
@@ -176,8 +261,9 @@ class TimeManagerController:
             overload_after=overload_after,
             proposed_events=proposed_events,
             explanation_vi=explanation,
-            requires_confirmation=not has_unresolved_conflict,
+            requires_confirmation=(not has_unresolved_conflict and not awaiting_travel),
             has_unresolved_conflict=has_unresolved_conflict,
+            awaiting_travel=awaiting_travel,
         )
 
     def confirm_and_save(self, response: AgentResponse) -> int:
@@ -190,6 +276,7 @@ class TimeManagerController:
     def _format_vietnamese_explanation(
         self,
         student_id: str,
+        events: list[ScheduleEvent],
         violations: list[RuleViolation],
         predicates: set[str],
         solver_result: SolverResult | None,
@@ -197,71 +284,130 @@ class TimeManagerController:
         overload_before: OverloadPrediction | None,
         overload_after: OverloadPrediction | None,
         has_unresolved_conflict: bool = False,
+        awaiting_travel: bool = False,
+        user_message: str = "",
+        history: list[dict[str, str]] | None = None,
+        recurrence_note: str = "",
+        is_advisory: bool = False,
     ) -> str:
+        pair = _extract_missing_travel_pair(violations) if awaiting_travel else None
         lines: list[str] = []
+        if recurrence_note and not awaiting_travel and not has_unresolved_conflict:
+            lines.append(recurrence_note)
         if "TimetableCheckRequired" in predicates:
-            lines.append("Phát hiện hai buổi học cố định bị trùng giờ nhau nên hệ thống không thể tự đổi lịch. Bạn vui lòng kiểm tra lại thời khóa biểu và sửa lại đúng ngày hoặc khung giờ.")
-        elif "MissingTravelTimeClarification" in predicates:
-            lines.append("Bạn vui lòng cung cấp thời gian di chuyển giữa hai địa điểm, ví dụ 'di chuyển 25 phút' hoặc điền vào ô Thời gian di chuyển, để mình kiểm tra chính xác hơn.")
+            lines.append(
+                "Phát hiện hai buổi học cố định bị trùng giờ nhau nên hệ thống không thể tự đổi lịch. "
+                "Bạn vui lòng kiểm tra lại thời khóa biểu và sửa lại đúng ngày hoặc khung giờ."
+            )
+        elif awaiting_travel:
+            if pair is not None:
+                lines.append(
+                    f"Từ '{pair[0]}' sang '{pair[1]}' bạn đi mất khoảng bao nhiêu phút? "
+                    "Bạn chỉ cần nhắn số phút (ví dụ '25 phút' hoặc '25') để mình kiểm tra di chuyển và đề xuất lịch chính xác nhé."
+                )
+            else:
+                lines.append(
+                    "Bạn đi chuyển giữa hai địa điểm này mất khoảng bao nhiêu phút? "
+                    "Bạn chỉ cần nhắn số phút (ví dụ '25 phút' hoặc '25') để mình kiểm tra và đề xuất lịch chính xác nhé."
+                )
         elif "MissingLocationClarification" in predicates:
             lines.append("Một số hoạt động chưa có địa điểm cụ thể.")
-        if violations:
-            shown: list[RuleViolation] = []
-            seen_msgs: set[str] = set()
-            for v in violations:
-                if v.conclusion not in ("RequireRescheduling", "MissingTravelTimeClarification", "MissingLocationClarification", "TimetableCheckRequired") and v.message not in seen_msgs:
-                    seen_msgs.add(v.message)
-                    shown.append(v)
-            if shown:
-                lines.append("Mình phát hiện vài điểm cần lưu ý trong lịch của bạn:")
-                for v in shown[:4]:
-                    lines.append(f"- {v.message}")
-        elif not has_unresolved_conflict:
-            lines.append("Lịch của bạn hiện khá ổn, không bị trùng giờ hay thiếu thời gian nghỉ.")
 
-        if has_unresolved_conflict:
-            if "TimetableCheckRequired" not in predicates:
-                lines.append("Hiện chưa thể xếp lịch đề xuất hợp lệ mà không bị trùng giờ. Bạn vui lòng kiểm tra lại thời khóa biểu hoặc chọn khung giờ khác.")
-        elif solver_result is not None:
-            if solver_result.status in ("OPTIMAL", "FEASIBLE") and solver_result.selected_shift_ids:
-                chosen_by_id = {ev.event_id: ev for ev in proposed_events}
-                shift_text = ", ".join(
-                    f"{chosen_by_id[sid].start_at.strftime('%H:%M')}–{chosen_by_id[sid].end_at.strftime('%H:%M')}"
-                    if sid in chosen_by_id
-                    else sid
-                    for sid in solver_result.selected_shift_ids
-                )
-                lines.append(f"Gợi ý: bạn nên chọn ca làm {shift_text} để đủ thời gian di chuyển và nghỉ ngơi.")
-            else:
-                lines.append("Hiện chưa có ca thay thế phù hợp mà không bị trùng với lịch khác của bạn.")
+        if not awaiting_travel:
+            if violations:
+                shown: list[RuleViolation] = []
+                seen_msgs: set[str] = set()
+                for v in violations:
+                    if (
+                        v.conclusion
+                        not in (
+                            "RequireRescheduling",
+                            "MissingTravelTimeClarification",
+                            "MissingLocationClarification",
+                            "TimetableCheckRequired",
+                        )
+                        and v.message not in seen_msgs
+                    ):
+                        seen_msgs.add(v.message)
+                        shown.append(v)
+                if shown:
+                    lines.append("Mình phát hiện vài điểm cần lưu ý trong lịch của bạn:")
+                    for v in shown[:4]:
+                        lines.append(f"- {v.message}")
+            elif not has_unresolved_conflict:
+                lines.append("Lịch của bạn hiện khá ổn, không bị trùng giờ hay thiếu thời gian nghỉ.")
 
-        if overload_before is not None:
-            b_lbl = RISK_LABELS[overload_before.risk_level]
-            if overload_before.risk_level >= 1:
-                top_names = [
-                    FEATURE_LABELS_VI.get(f.feature, f.feature)
-                    for f in overload_before.top_shap_factors[:2]
-                ]
-                reason = f" (ảnh hưởng chính: {', '.join(top_names)})" if top_names else ""
-            else:
-                reason = ""
-            lines.append(f"Mức độ áp lực lịch trình hiện tại: {b_lbl}{reason}.")
-        if overload_after is not None and overload_before is not None and overload_after.risk_level != overload_before.risk_level:
-            a_lbl = RISK_LABELS[overload_after.risk_level]
-            lines.append(f"Sau khi điều chỉnh theo gợi ý, mức độ áp lực giảm còn: {a_lbl}.")
+            if has_unresolved_conflict:
+                if "TimetableCheckRequired" not in predicates:
+                    lines.append(
+                        "Hiện chưa thể xếp lịch đề xuất hợp lệ mà không bị trùng giờ. "
+                        "Bạn vui lòng kiểm tra lại thời khóa biểu hoặc chọn khung giờ khác."
+                    )
+            elif solver_result is not None:
+                if solver_result.status in ("OPTIMAL", "FEASIBLE") and solver_result.selected_shift_ids:
+                    chosen_by_id = {ev.event_id: ev for ev in proposed_events}
+                    shift_text = ", ".join(
+                        f"{chosen_by_id[sid].title} ({chosen_by_id[sid].start_at.strftime('%d/%m %H:%M')}–{chosen_by_id[sid].end_at.strftime('%H:%M')})"
+                        if sid in chosen_by_id
+                        else sid
+                        for sid in solver_result.selected_shift_ids
+                    )
+                    lines.append(
+                        f"Gợi ý: bạn nên điều chỉnh sang khung giờ {shift_text} để đủ thời gian di chuyển và nghỉ ngơi."
+                    )
+                else:
+                    lines.append("Hiện chưa có khung giờ thay thế phù hợp mà không bị trùng với lịch khác của bạn.")
 
-        if not has_unresolved_conflict:
-            lines.append("Bạn có muốn lưu lịch này không?")
-        base_text = "\n".join(lines)
-        if self.nlg_backend is not None and hasattr(self.nlg_backend, "generate_text"):
-            try:
-                polished = self.nlg_backend.generate_text(
-                    "Bạn là trợ lý TimeManager AI. Hãy diễn đạt lại bản tóm tắt sau thành câu tiếng Việt "
-                    "tự nhiên, thân thiện như đang trò chuyện với sinh viên, giữ nguyên các mốc giờ và câu hỏi lưu lịch ở cuối.",
-                    base_text,
-                )
-                if polished:
-                    return polished
-            except Exception:
-                pass
-        return base_text
+            if overload_before is not None:
+                b_lbl = RISK_LABELS[overload_before.risk_level]
+                if overload_before.risk_level >= 1:
+                    top_names = [
+                        FEATURE_LABELS_VI.get(f.feature, f.feature)
+                        for f in overload_before.top_shap_factors[:2]
+                    ]
+                    reason = f" (ảnh hưởng chính: {', '.join(top_names)})" if top_names else ""
+                else:
+                    reason = ""
+                lines.append(f"Mức độ áp lực lịch trình hiện tại: {b_lbl}{reason}.")
+            if (
+                overload_after is not None
+                and overload_before is not None
+                and overload_after.risk_level != overload_before.risk_level
+            ):
+                a_lbl = RISK_LABELS[overload_after.risk_level]
+                lines.append(f"Sau khi điều chỉnh theo gợi ý, mức độ áp lực giảm còn: {a_lbl}.")
+
+            if not has_unresolved_conflict:
+                lines.append("Bạn có muốn lưu lịch này không?")
+
+        fallback_text = "\n".join(lines)
+        if self.nlg_backend is None or not hasattr(self.nlg_backend, "generate_text"):
+            return fallback_text
+
+        task_instruction, facts, req_all, req_any, forbidden = build_schedule_nlg_spec(
+            events=events,
+            violations=violations,
+            predicates=predicates,
+            solver_result=solver_result,
+            proposed_events=proposed_events,
+            overload_before=overload_before,
+            overload_after=overload_after,
+            feature_labels_vi=FEATURE_LABELS_VI,
+            missing_travel_pair=pair,
+            has_unresolved_conflict=has_unresolved_conflict,
+            awaiting_travel=awaiting_travel,
+            recurrence_note=recurrence_note,
+            is_advisory=is_advisory,
+        )
+        return render_grounded_reply(
+            self.nlg_backend,
+            task_instruction=task_instruction,
+            facts=facts,
+            user_message=user_message,
+            fallback_text=fallback_text,
+            history=history,
+            required_all=req_all,
+            required_any=req_any,
+            forbidden_substrings=forbidden,
+            max_new_tokens=240,
+        )

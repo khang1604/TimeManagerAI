@@ -217,7 +217,8 @@ def test_audit_regressions_csv_error_advisory_overlap_and_two_day_work_shifts(mo
         )
     )
     assert ov["has_unresolved_conflict"] is True
-    assert called_llm["called"] is False
+    assert called_llm["called"] is True
+    assert "lịch này ổn" not in ov["explanation_vi"].lower()
     assert "kiểm tra lại thời khóa biểu" in ov["explanation_vi"].lower()
 
     # 3) Work shift before study (07:30-11:30 work -> 11:30-15:30 study) triggers candidates and doesn't drop other days
@@ -230,3 +231,161 @@ def test_audit_regressions_csv_error_advisory_overlap_and_two_day_work_shifts(mo
         )
     )
     assert len(res_before["proposed_events"]) == 4
+
+
+def test_slot_filling_gate_and_recurring_weekly_schedule() -> None:
+    """Missing day/location holds pending draft instead of guessing today; follow-up expands weekly cleanly."""
+    from src.api.server import AnalyzeTextRequest, analyze_text
+
+    # Turn 1: Missing day and location -> must ask, no proposal created
+    t1 = analyze_text(
+        AnalyzeTextRequest(
+            text="tôi học môn bảo mật thông tin từ 7g30 tới 11g45",
+            use_gpu=False,
+            client_today="2027-01-02",
+        )
+    )
+    assert t1["is_chat"] is True
+    assert t1["needs_clarification"] is True
+    assert t1["pending_draft_text"]
+    assert "ngày hoặc thứ" in t1["explanation_vi"].lower()
+    assert "địa điểm" in t1["explanation_vi"].lower()
+
+    # Turn 2: User supplies recurrence + location -> merges draft and expands 5 Mondays without past date
+    t2 = analyze_text(
+        AnalyzeTextRequest(
+            text="vào mỗi thứ 2 hàng tuần từ bây giờ cho tới đầu tháng 2 ở Hutech quận 9",
+            use_gpu=False,
+            pending_draft_text=t1["pending_draft_text"],
+            client_today="2027-01-02",
+        )
+    )
+    assert t2.get("is_chat") is not True
+    assert t2["pending_draft_text"] == ""
+    assert [e["start_at"][:10] for e in t2["proposed_events"]] == [
+        "2027-01-04",
+        "2027-01-11",
+        "2027-01-18",
+        "2027-01-25",
+        "2027-02-01",
+    ]
+    assert t2["overload_before"]["risk_level"] == 0  # Representative single week, not 5x inflated
+
+
+def test_recurring_badminton_and_next_week_workshop_travel_conflict_flow() -> None:
+    """Reproduces PDF bug #6: weekly badminton meets next-week workshop, asks travel directly, then CP-SAT resolves."""
+    from src.api.server import AnalyzeTextRequest, analyze_text
+
+    # Turn 1: Weekly badminton on Wednesday afternoon
+    t1 = analyze_text(
+        AnalyzeTextRequest(
+            text="chiều thứ 4 hàng tuần lúc 3h tới 5h tôi có lịch đi đánh cầu lông ở sân cầu Trúc Long",
+            use_gpu=False,
+            client_today="2027-01-02",
+        )
+    )
+    assert len(t1["proposed_events"]) == 4
+    assert t1["proposed_events"][0]["start_at"].startswith("2027-01-06T15:00")
+    assert t1["proposed_events"][0]["event_type"] == "personal"
+
+    # Turn 2: Workshop next Wednesday 14h-15h at school -> awaiting_travel=True, asks directly in chat
+    t2 = analyze_text(
+        AnalyzeTextRequest(
+            text="thứ 4 tuần sau tôi có lịch tham gia hội thảo lúc 14h tới 15h ở trường học",
+            use_gpu=False,
+            saved_events=t1["proposed_events"],
+            client_today="2027-01-02",
+        )
+    )
+    assert t2["awaiting_travel"] is True
+    assert t2["proposed_events"] == []
+    assert t2["focus_date"] == "2027-01-06"
+    assert "trường học" in t2["explanation_vi"].lower()
+    assert "sân cầu trúc long" in t2["explanation_vi"].lower()
+    assert "ô thời gian di chuyển" not in t2["explanation_vi"].lower()
+
+    # Turn 3: User replies bare duration "45 phút" -> TravelConflict + ShortGap + CP-SAT moves 06/01 badminton
+    t3 = analyze_text(
+        AnalyzeTextRequest(
+            text="45 phút",
+            use_gpu=False,
+            awaiting_travel=True,
+            pending_before_events=t2["before_events"],
+            client_today="2027-01-02",
+        )
+    )
+    conclusions = {v["conclusion"] for v in t3["violations"]}
+    assert "TravelConflict" in conclusions
+    assert "ShortGapWarning" in conclusions
+    assert t3["awaiting_travel"] is False
+    assert t3["has_unresolved_conflict"] is False
+    jan06_events = [e for e in t3["proposed_events"] if e["start_at"].startswith("2027-01-06")]
+    assert len(jan06_events) == 2
+    badminton_jan06 = next(e for e in jan06_events if e["event_type"] == "personal")
+    assert badminton_jan06["start_at"][11:16] == "16:30"
+    assert badminton_jan06["end_at"][11:16] == "18:30"
+    # Other 3 future Wednesdays preserved untouched
+    assert len(t3["proposed_events"]) == 5
+
+
+def test_chat_reject_clear_proposal_and_targeted_day_delete() -> None:
+    """Chat rejection and delete commands never trigger out-of-scope and genuinely update events."""
+    from src.api.server import AnalyzeTextRequest, analyze_text
+
+    sample_events = [
+        {
+            "event_id": "MON_1",
+            "student_id": "SV001",
+            "title": "Học Bảo mật thông tin",
+            "event_type": "study",
+            "start_at": "2026-12-28T07:30:00+07:00",
+            "end_at": "2026-12-28T11:45:00+07:00",
+            "location_id": "Hutech quận 9",
+            "is_fixed": True,
+        },
+        {
+            "event_id": "SUN_1",
+            "student_id": "SV001",
+            "title": "Học Bảo mật",
+            "event_type": "study",
+            "start_at": "2027-01-03T07:30:00+07:00",
+            "end_at": "2027-01-03T11:45:00+07:00",
+            "location_id": "HUTECH quận 9",
+            "is_fixed": True,
+        },
+    ]
+
+    for phrase in ("không muốn", "trước tiên xóa lịch đi đã", "GIỜ XÓA HẾT CÁC LỊCH Ở BẢNG ĐỀ XUẤT"):
+        res = analyze_text(
+            AnalyzeTextRequest(
+                text=phrase,
+                use_gpu=False,
+                pending_before_events=sample_events,
+                client_today="2027-01-02",
+            )
+        )
+        assert res.get("action") == "clear_proposal"
+        assert res["proposed_events"] == []
+        assert "ngoài phạm vi" not in res["explanation_vi"].lower()
+
+    del_sun = analyze_text(
+        AnalyzeTextRequest(
+            text="bạn xóa lịch ngày cn giùm tôi đi??",
+            use_gpu=False,
+            saved_events=sample_events,
+            client_today="2027-01-02",
+        )
+    )
+    assert del_sun.get("action") == "delete_events"
+    assert del_sun["deleted_event_ids"] == ["SUN_1"]
+    assert [e["event_id"] for e in del_sun["proposed_events"]] == ["MON_1"]
+
+    clr_all = analyze_text(
+        AnalyzeTextRequest(
+            text="xóa hết lịch",
+            use_gpu=False,
+            saved_events=sample_events,
+            client_today="2027-01-02",
+        )
+    )
+    assert clr_all.get("action") == "clear_all"

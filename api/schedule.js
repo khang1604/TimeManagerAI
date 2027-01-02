@@ -72,6 +72,11 @@ export default async function handler(req, res) {
   }
 
   if (req.method === 'DELETE') {
+    const eventId = req.query?.event_id ? String(req.query.event_id).trim() : '';
+    if (eventId) {
+      await sql`DELETE FROM schedule_events WHERE student_id = ${studentId} AND event_id = ${eventId}`;
+      return res.status(200).json({ deleted: true, event_id: eventId });
+    }
     await sql`DELETE FROM schedule_events WHERE student_id = ${studentId}`;
     return res.status(200).json({ deleted: true });
   }

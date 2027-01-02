@@ -8,8 +8,15 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-from src.perception.text_parser import QwenTextBackend, extract_user_travel_minutes, parse_schedule_text
-from src.perception.vision_parser import OcrQwenAdapter
+from src.perception.text_parser import (
+    QwenTextBackend,
+    expand_weekly_recurrence,
+    extract_recurrence_spec,
+    extract_user_travel_minutes,
+    has_explicit_date_cue,
+    parse_schedule_text,
+)
+from src.perception.vision_parser import OcrQwenAdapter, format_ocr_grid_lines, parse_ocr_grid_events
 
 
 class _MockOcrEngine:
@@ -347,3 +354,121 @@ def test_parse_flexible_llm_hhmm_strings() -> None:
     assert events[0].end_at.strftime("%H:%M") == "11:00"
     assert events[1].end_at.strftime("%H:%M") == "00:00"
     assert events[1].end_at.date().isoformat() == "2026-12-29"
+
+
+def test_format_and_parse_hutech_timetable_grid_ocr(tmp_path: Path) -> None:
+    """Spatial OCR grid parser strips left Tiết axis and maps HUTECH courses to exact weekday columns."""
+
+    def _box(x0: float, y0: float, x1: float, y1: float, text: str) -> tuple[list[list[float]], str, float]:
+        return ([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], text, 0.95)
+
+    detections = [
+        # Header row: Thứ 2 (cx=200), Thứ 3 (cx=400), Thứ 4 (cx=600, empty), Thứ 5 (cx=800)
+        _box(160, 10, 240, 35, "Thứ 2"),
+        _box(360, 10, 440, 35, "Thứ 3"),
+        _box(560, 10, 640, 35, "Thứ 4"),
+        _box(760, 10, 840, 35, "Thứ 5"),
+        # Left Tiết axis (cx=50 < left_axis_cut=100) -> MUST be ignored
+        _box(10, 50, 90, 72, "Tiết 1"),
+        _box(10, 74, 90, 92, "06:40 - 07:30"),
+        _box(10, 110, 90, 132, "Tiết 2"),
+        _box(10, 134, 90, 152, "07:30 - 08:20"),
+        # Thứ 2 morning course
+        _box(120, 110, 280, 130, "Bảo mật thông tin - CMP174"),
+        _box(120, 134, 280, 152, "Phòng: E1-08.16"),
+        _box(120, 156, 280, 174, "Tiết: 2 - 6"),
+        _box(120, 178, 280, 196, "07:30 - 11:40"),
+        _box(120, 200, 280, 218, "ĐIỂM DANH : CÓ"),
+        # Thứ 2 afternoon course (separated vertically)
+        _box(120, 320, 280, 340, "Trí tuệ nhân tạo - CMP180"),
+        _box(120, 344, 280, 362, "Phòng: E1-08.14"),
+        _box(120, 366, 280, 384, "Tiết: 7 - 11"),
+        _box(120, 388, 280, 406, "12:30 - 16:40"),
+        # Thứ 3 morning course
+        _box(320, 110, 480, 130, "Thực hành quản trị cơ sở dữ liệu - COS324"),
+        _box(320, 134, 480, 152, "Phòng: E1-10.02/2"),
+        _box(320, 156, 480, 174, "07:30 - 11:40"),
+        # Thứ 5 morning course (Thứ 4 intentionally empty)
+        _box(720, 110, 880, 130, "Thực hành bảo mật thông tin - CMP302"),
+        _box(720, 134, 880, 152, "Phòng: E1-10.04/1"),
+        _box(720, 156, 880, 174, "Tiết: 2 - 6"),
+    ]
+
+    lines = format_ocr_grid_lines(detections)
+    assert len(lines) == 4
+    assert all("06:40" not in line for line in lines)
+    assert lines[0].startswith("[Thứ 2]")
+    assert lines[1].startswith("[Thứ 2]")
+    assert lines[2].startswith("[Thứ 3]")
+    assert lines[3].startswith("[Thứ 5]")
+
+    events = parse_ocr_grid_events(lines, student_id="SV001", base_date="2026-12-28")
+    assert len(events) == 4
+    assert [(e.start_at.date().isoformat(), e.start_at.strftime("%H:%M"), e.end_at.strftime("%H:%M"), e.location_id) for e in events] == [
+        ("2026-12-28", "07:30", "11:40", "E1-08.16"),
+        ("2026-12-28", "12:30", "16:40", "E1-08.14"),
+        ("2026-12-29", "07:30", "11:40", "E1-10.02/2"),
+        ("2026-12-31", "07:30", "11:40", "E1-10.04/1"),
+    ]
+
+    # Verify OcrQwenAdapter resolves structured grid lines via fast-path without calling LLM
+    class _GridOcrEngine:
+        def extract_lines(self, image_path: Path) -> list[str]:
+            return lines
+
+    class _FailIfCalledLlm:
+        def generate_json(self, prompt: str) -> str:
+            raise AssertionError("LLM should not be called when deterministic grid fast-path succeeds")
+
+    dummy = tmp_path / "hutech.png"
+    dummy.write_bytes(b"img")
+    adapter = OcrQwenAdapter(ocr_engine=_GridOcrEngine(), text_llm=_FailIfCalledLlm())
+    res = adapter.parse_image(dummy, target_person="An", student_id="SV001", base_date="2026-12-28")
+    assert len(res.events) == 4
+
+
+def test_weekly_recurrence_g_time_personal_and_bare_travel() -> None:
+    """Verify 7g30 parsing, personal activity classification, future-only weekly recurrence, and bare travel."""
+    assert has_explicit_date_cue("học Bảo mật 7g30 tới 11g45 ở Hutech") is False
+    assert has_explicit_date_cue("vào mỗi thứ 2 hàng tuần từ bây giờ cho tới đầu tháng 2") is True
+
+    assert extract_user_travel_minutes("45", allow_bare_duration=False) is None
+    assert extract_user_travel_minutes("45", allow_bare_duration=True) == 45.0
+    assert extract_user_travel_minutes("25 phút", allow_bare_duration=True) == 25.0
+    assert extract_user_travel_minutes("nửa tiếng", allow_bare_duration=True) == 30.0
+    assert extract_user_travel_minutes("học 8h-11h", allow_bare_duration=True) is None
+
+    # Monday recurrence from Saturday 2027-01-02 until early Feb -> 5 future Mondays, never 2026-12-28
+    today = date(2027, 1, 2)
+    text_mon = "tôi học môn bảo mật thông tin từ 7g30 tới 11g45 vào mỗi thứ 2 hàng tuần từ bây giờ cho tới đầu tháng 2 ở Hutech quận 9"
+    base_evs = parse_schedule_text(text_mon, backend=None, base_date="2026-12-28", reference_date=today)
+    rec = extract_recurrence_spec(text_mon, reference_date=today)
+    assert rec.is_weekly is True
+    assert rec.until_date == date(2027, 2, 7)
+    exp = expand_weekly_recurrence(base_evs, rec, reference_date=today)
+    assert [e.start_at.date().isoformat() for e in exp] == [
+        "2027-01-04",
+        "2027-01-11",
+        "2027-01-18",
+        "2027-01-25",
+        "2027-02-01",
+    ]
+    assert exp[0].start_at.strftime("%H:%M") == "07:30"
+    assert exp[0].end_at.strftime("%H:%M") == "11:45"
+
+    # Afternoon badminton without explicit end date -> 15:00-17:00 personal, 4 future Wednesdays
+    text_wed = "chiều thứ 4 hàng tuần lúc 3h tới 5h tôi có lịch đi đánh cầu lông ở sân cầu Trúc Long"
+    wed_base = parse_schedule_text(text_wed, backend=None, base_date="2026-12-28", reference_date=today)
+    assert wed_base[0].event_type == "personal"
+    assert wed_base[0].is_fixed is False
+    assert wed_base[0].start_at.strftime("%H:%M") == "15:00"
+    assert wed_base[0].end_at.strftime("%H:%M") == "17:00"
+    wed_rec = extract_recurrence_spec(text_wed, reference_date=today)
+    assert wed_rec.used_default_weeks is True
+    wed_exp = expand_weekly_recurrence(wed_base, wed_rec, reference_date=today)
+    assert [e.start_at.date().isoformat() for e in wed_exp] == [
+        "2027-01-06",
+        "2027-01-13",
+        "2027-01-20",
+        "2027-01-27",
+    ]

@@ -1,0 +1,290 @@
+"""Grounded Vietnamese NLG engine wrapping Qwen3-4B with strict fact-fidelity guardrails."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from src.perception.schemas import OverloadPrediction, RuleViolation, ScheduleEvent, SolverResult
+
+RISK_LABELS_VI = {0: "Thấp", 1: "Trung bình", 2: "Cao"}
+
+_NON_VI_SCRIPT_RE = re.compile(
+    r"[\U0001F300-\U0001FAFF\u2600-\u27BF\u4E00-\u9FFF\u0E00-\u0E7F\u3040-\u30FF\uAC00-\uD7AF]"
+)
+_ECHO_USER_LINE_RE = re.compile(r"(?im)^\s*Tin\s+nhắn\s+của\s+(?:bạn|sinh\s+viên)\s*:[^\n]*\n?")
+_ROBOTIC_PREFIX_RE = re.compile(
+    r"(?im)^\s*(?:Trả\s+lời(?:\s+của\s+TimeManager\s+AI)?|TimeManager\s+AI|Phản\s+hồi|Ghi\s+chú(?:\s+hệ\s+thống)?|Khuyên\s+bảo|Tóm\s+tắt)\s*:\s*"
+)
+_MARKDOWN_BULLET_RE = re.compile(r"(?m)^\s*[*•]\s+")
+_HHMM_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
+
+_BASE_PERSONA_RULES = (
+    "Bạn là TimeManager AI, trợ lý xếp lịch học và ca làm việc cho sinh viên, trò chuyện trực tiếp bằng tiếng Việt tự nhiên (xưng 'mình' - 'bạn'). "
+    "Hãy viết câu trả lời linh hoạt, gần gũi, đi thẳng vào vấn đề dựa đúng ngữ cảnh hội thoại và dữ liệu sự thật bên dưới. "
+    "TUYỆT ĐỐI KHÔNG lặp lại nguyên văn câu hỏi của người dùng, KHÔNG chép lại các nhãn máy móc như 'Tin nhắn của bạn:', 'Trả lời:', 'Ghi chú hệ thống:', 'Dữ liệu sự thật:', "
+    "KHÔNG dùng định dạng Markdown (** hay ##), KHÔNG dùng emoji và KHÔNG chèn ký tự tiếng Trung/Nhật/Hàn. "
+    "TUYỆT ĐỐI không bịa thêm sự kiện, giờ giấc, địa điểm hoặc thay đổi kết quả tính toán từ hệ thống."
+)
+
+
+def clean_nlg_reply(text: str) -> str:
+    """Strip markdown markers, emojis, stray CJK/foreign scripts, and robotic prefixes."""
+    cleaned = text.replace("**", "").replace("##", "").replace("`", "")
+    cleaned = _NON_VI_SCRIPT_RE.sub("", cleaned)
+    cleaned = _ECHO_USER_LINE_RE.sub("", cleaned)
+    cleaned = _ROBOTIC_PREFIX_RE.sub("", cleaned)
+    cleaned = _MARKDOWN_BULLET_RE.sub("- ", cleaned)
+    return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+
+
+def _anchor_present(text_lower: str, anchor: str) -> bool:
+    """Match anchor substring; for HH:MM times also accept natural Vietnamese 24h and 12h forms."""
+    target = anchor.strip().lower()
+    if not target:
+        return True
+    if target in text_lower:
+        return True
+    tm = _HHMM_RE.match(target)
+    if not tm:
+        return False
+    hh, mm = int(tm.group(1)), int(tm.group(2))
+    hours = [hh]
+    if 13 <= hh <= 23:
+        hours.append(hh - 12)
+    variants: list[str] = []
+    for h_val in hours:
+        h_pat = f"0?{h_val}"
+        if mm == 0:
+            variants.extend([rf"\b{h_pat}\s*[:hg]\s*00\b", rf"\b{h_pat}\s*(?:h|g|giờ)\b"])
+        elif mm == 30:
+            variants.extend([rf"\b{h_pat}\s*[:hg]\s*30\b", rf"\b{h_pat}\s*(?:h|g|giờ)?\s*rưỡi\b"])
+        else:
+            variants.append(rf"\b{h_pat}\s*[:hg]\s*{mm:02d}\b")
+    return any(re.search(pat, text_lower) for pat in variants)
+
+
+def verify_grounded_reply(
+    reply: str,
+    *,
+    required_all: tuple[str, ...] = (),
+    required_any: tuple[str, ...] = (),
+    required_groups: tuple[tuple[str, ...], ...] = (),
+    forbidden_substrings: tuple[str, ...] = (),
+) -> bool:
+    """Check that LLM output is clean, non-empty, faithful to required facts, and free of forbidden claims."""
+    if not reply or len(reply.strip()) < 10:
+        return False
+    low = reply.lower()
+    if any(bad.lower() in low for bad in forbidden_substrings if bad):
+        return False
+    if required_all and not all(_anchor_present(low, anchor) for anchor in required_all):
+        return False
+    if required_any and not any(_anchor_present(low, anchor) for anchor in required_any):
+        return False
+    for group in required_groups:
+        if group and not any(_anchor_present(low, anchor) for anchor in group):
+            return False
+    return True
+
+
+def render_grounded_reply(
+    nlg_backend: Any,
+    *,
+    task_instruction: str,
+    facts: list[str],
+    user_message: str,
+    fallback_text: str,
+    history: list[dict[str, str]] | None = None,
+    required_all: tuple[str, ...] = (),
+    required_any: tuple[str, ...] = (),
+    required_groups: tuple[tuple[str, ...], ...] = (),
+    forbidden_substrings: tuple[str, ...] = (),
+    max_new_tokens: int = 220,
+) -> str:
+    """Generate a natural Vietnamese reply grounded in deterministic facts; fall back only on error or drift."""
+    if nlg_backend is None or not hasattr(nlg_backend, "generate_text"):
+        return fallback_text
+
+    facts_block = "\n".join(f"- {fact}" for fact in facts if fact)
+    system_prompt = (
+        f"{_BASE_PERSONA_RULES}\n"
+        f"Nhiệm vụ lượt này: {task_instruction}\n"
+        f"Dữ liệu sự thật từ hệ thống:\n{facts_block}"
+    )
+    prompt_user = user_message.strip() or "Hãy tóm tắt kết quả phân tích lịch trình hiện tại giúp mình."
+    try:
+        try:
+            raw = nlg_backend.generate_text(
+                system_prompt,
+                prompt_user,
+                history=history,
+                max_new_tokens=max_new_tokens,
+            )
+        except TypeError:
+            try:
+                raw = nlg_backend.generate_text(system_prompt, prompt_user, history=history)
+            except TypeError:
+                raw = nlg_backend.generate_text(system_prompt, prompt_user)
+    except Exception:
+        return fallback_text
+
+    cleaned = clean_nlg_reply(str(raw or ""))
+    if verify_grounded_reply(
+        cleaned,
+        required_all=required_all,
+        required_any=required_any,
+        required_groups=required_groups,
+        forbidden_substrings=forbidden_substrings,
+    ):
+        return cleaned
+    return fallback_text
+
+
+def build_schedule_nlg_spec(
+    *,
+    events: list[ScheduleEvent],
+    violations: list[RuleViolation],
+    predicates: set[str],
+    solver_result: SolverResult | None,
+    proposed_events: list[ScheduleEvent],
+    overload_before: OverloadPrediction | None,
+    overload_after: OverloadPrediction | None,
+    feature_labels_vi: dict[str, str],
+    missing_travel_pair: tuple[str, str] | None = None,
+    has_unresolved_conflict: bool = False,
+    awaiting_travel: bool = False,
+    recurrence_note: str = "",
+    is_advisory: bool = False,
+) -> tuple[str, list[str], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    """Convert deterministic pipeline outputs into (task_instruction, facts, required_all, required_any, forbidden)."""
+    facts: list[str] = []
+    required_all: list[str] = []
+    required_any: list[str] = []
+    forbidden: list[str] = []
+
+    if events:
+        sample = "; ".join(
+            f"{e.title} ({e.start_at.strftime('%d/%m %H:%M')}-{e.end_at.strftime('%H:%M')}, {e.location_id or 'chưa rõ địa điểm'})"
+            for e in events[:8]
+        )
+        suffix = f" (và {len(events) - 8} buổi khác)" if len(events) > 8 else ""
+        facts.append(f"Lịch đã ghi nhận ({len(events)} buổi): {sample}{suffix}.")
+    if recurrence_note:
+        facts.append(recurrence_note)
+
+    if awaiting_travel:
+        if missing_travel_pair is not None:
+            loc_a, loc_b = missing_travel_pair
+            facts.append(
+                f"Thiếu thông tin thời gian di chuyển từ '{loc_a}' sang '{loc_b}'. "
+                "Hệ thống tạm chưa đề xuất lịch mới cho tới khi sinh viên báo số phút đi lại."
+            )
+            task = (
+                f"Nhắc rõ hai địa điểm '{loc_a}' và '{loc_b}' rồi hỏi sinh viên đi giữa hai nơi đó mất khoảng bao nhiêu phút "
+                "trong 1-2 câu tiếng Việt tự nhiên (gợi ý nhắn nhanh số phút, ví dụ 25 phút). Không hỏi lưu lịch."
+            )
+        else:
+            facts.append(
+                "Thiếu thông tin thời gian di chuyển giữa hai địa điểm sát giờ. "
+                "Hệ thống tạm chưa đề xuất lịch mới cho tới khi sinh viên báo số phút đi lại."
+            )
+            task = (
+                "Hỏi sinh viên mất khoảng bao nhiêu phút di chuyển giữa hai địa điểm trên trong 1-2 câu tự nhiên, "
+                "nhắc rõ chỉ cần nhắn số phút (ví dụ 25 phút). Không hỏi lưu lịch vì chưa có lịch đề xuất."
+            )
+        required_any.extend(["phút", "di chuyển", "bao lâu", "đi lại", "mất"])
+        forbidden.extend(["lưu lịch", "bấm lưu", "đã xếp lịch đề xuất"])
+        return task, facts, tuple(required_all), tuple(required_any), tuple(forbidden)
+
+    if "TimetableCheckRequired" in predicates:
+        facts.append("Phát hiện hai buổi học cố định bị trùng khung giờ nhau nên hệ thống không thể tự dời lịch.")
+        forbidden.extend(["lưu lịch", "khá ổn", "không bị trùng"])
+        required_any.extend(["trùng", "kiểm tra", "thời khóa biểu"])
+
+    shown_msgs: list[str] = []
+    for v in violations:
+        if (
+            v.conclusion
+            not in (
+                "RequireRescheduling",
+                "MissingTravelTimeClarification",
+                "MissingLocationClarification",
+                "TimetableCheckRequired",
+            )
+            and v.message not in shown_msgs
+        ):
+            shown_msgs.append(v.message)
+
+    if shown_msgs:
+        facts.append("Các cảnh báo từ bộ luật: " + "; ".join(shown_msgs[:4]))
+    elif not has_unresolved_conflict:
+        facts.append("Không phát hiện xung đột trùng giờ hay thiếu thời gian nghỉ.")
+
+    if has_unresolved_conflict:
+        facts.append("Chưa thể tạo lịch đề xuất hợp lệ không trùng giờ; cần sinh viên kiểm tra lại thời khóa biểu hoặc đổi khung giờ.")
+        forbidden.extend(["bạn có muốn lưu", "lưu lịch này không"])
+        task = (
+            "Thông báo rõ nguyên nhân trùng lịch cố định hoặc chưa thể xếp lịch hợp lệ trong 2-3 câu tự nhiên, "
+            "đề nghị sinh viên kiểm tra lại thời khóa biểu hoặc đổi khung giờ. Không hỏi lưu lịch."
+        )
+    elif solver_result is not None and solver_result.status in ("OPTIMAL", "FEASIBLE") and solver_result.selected_shift_ids:
+        chosen_by_id = {ev.event_id: ev for ev in proposed_events}
+        shift_descs: list[str] = []
+        for sid in solver_result.selected_shift_ids:
+            if sid in chosen_by_id:
+                ev = chosen_by_id[sid]
+                s_hm = ev.start_at.strftime("%H:%M")
+                e_hm = ev.end_at.strftime("%H:%M")
+                shift_descs.append(f"{ev.title} ({ev.start_at.strftime('%d/%m')} từ {s_hm} đến {e_hm})")
+                required_all.extend([s_hm, e_hm])
+            else:
+                shift_descs.append(sid)
+        facts.append("Đề xuất điều chỉnh từ bộ giải CP-SAT: " + ", ".join(shift_descs) + ".")
+        task = (
+            "Giải thích ngắn gọn (2-4 câu tự nhiên) các điểm cần lưu ý, nêu rõ khung giờ đề xuất mới từ CP-SAT (giữ đúng mốc giờ), "
+            "cho biết mức áp lực lịch trình từ XGBoost và hỏi nhẹ sinh viên có muốn lưu lịch này không."
+        )
+    elif solver_result is not None:
+        facts.append("Bộ giải CP-SAT chưa tìm thấy khung giờ thay thế khác không bị trùng lịch.")
+        task = (
+            "Thông báo ngắn gọn trong 2-3 câu tự nhiên về tình trạng lịch, nêu rõ chưa có khung giờ thay thế phù hợp và mức áp lực XGBoost."
+        )
+    else:
+        task = (
+            "Trả lời thẳng câu hỏi tư vấn của sinh viên trong 2-3 câu tự nhiên dựa đúng trên cảnh báo và mức áp lực XGBoost."
+            if is_advisory
+            else (
+                "Phản hồi tự nhiên trong 2-3 câu về lịch vừa nhập, nêu rõ có xung đột hay không, "
+                "thông tin lặp hàng tuần (nếu có), mức áp lực XGBoost và hỏi nhẹ sinh viên có muốn lưu lịch này không."
+            )
+        )
+
+    if overload_before is not None:
+        b_lbl = RISK_LABELS_VI[overload_before.risk_level]
+        top_names = [
+            feature_labels_vi.get(f.feature, f.feature)
+            for f in overload_before.top_shap_factors[:2]
+        ]
+        if overload_before.risk_level >= 1 and top_names:
+            facts.append(f"Mức độ áp lực tuần hiện tại (XGBoost): {b_lbl}, yếu tố ảnh hưởng chính (SHAP): {', '.join(top_names)}.")
+        else:
+            facts.append(f"Mức độ áp lực tuần hiện tại (XGBoost): {b_lbl}.")
+        if not has_unresolved_conflict:
+            if overload_before.risk_level == 0:
+                forbidden.extend(["áp lực cao", "mức cao", "nguy cơ cao", "áp lực trung bình", "mức trung bình"])
+            elif overload_before.risk_level == 1:
+                forbidden.extend(["áp lực thấp", "mức thấp", "áp lực cao", "mức cao"])
+            else:
+                forbidden.extend(["áp lực thấp", "mức thấp", "không quá tải", "khá nhẹ"])
+                required_any.extend(["cao", "quá tải", "nặng", "áp lực"])
+
+    if (
+        overload_after is not None
+        and overload_before is not None
+        and overload_after.risk_level != overload_before.risk_level
+    ):
+        a_lbl = RISK_LABELS_VI[overload_after.risk_level]
+        facts.append(f"Sau khi điều chỉnh theo đề xuất, mức áp lực thay đổi thành: {a_lbl}.")
+
+    return task, facts, tuple(required_all), tuple(required_any), tuple(forbidden)

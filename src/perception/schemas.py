@@ -61,6 +61,7 @@ class WorkShiftCandidate(BaseModel):
     start_at: datetime
     end_at: datetime
     location_id: str | None = Field(default=None, min_length=1)
+    event_type: EventType = "work"
     priority: int = Field(default=3, ge=1, le=5)
     is_available: bool = True
 
@@ -84,7 +85,7 @@ class WorkShiftCandidate(BaseModel):
             event_id=self.shift_id,
             student_id=student_id,
             title=self.title,
-            event_type="work",
+            event_type=self.event_type,
             start_at=self.start_at,
             end_at=self.end_at,
             difficulty=None,

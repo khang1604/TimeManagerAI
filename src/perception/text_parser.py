@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import calendar
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 import json
 import os
-import re
-from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+import re
 from typing import Any, Protocol
 
 from pydantic import ValidationError
@@ -15,19 +17,83 @@ from src.perception.schemas import ScheduleEvent
 
 TZ_VN = timezone(timedelta(hours=7))
 DEFAULT_MODEL_ID = "Qwen/Qwen3-4B-Instruct-2507"
+DEFAULT_RECURRING_WEEKS = 4
+MAX_RECURRING_WEEKS = 16
+MAX_EXPANDED_EVENTS = 80
 
 _TRAVEL_BEFORE_RE = re.compile(
     r"(?:thời\s*gian\s*)?(?:di\s*chuyển|đi\s*lại|chạy\s*qua|đi\s*xe|đi\s*mất|cách(?:\s*nhau)?)"
     r"[^\d\n]{0,20}?"
-    r"(?:(?P<h>\d{1,2})\s*(?:tiếng|giờ|h)\s*(?:(?P<hm>\d{1,2})\s*(?:phút|p)?|(?P<half>rưỡi))?|(?P<m>\d{1,3})\s*(?:phút|p\b))",
+    r"(?:(?P<h>\d{1,2})\s*(?:tiếng|giờ|h|g)\s*(?:(?P<hm>\d{1,2})\s*(?:phút|p)?|(?P<half>rưỡi))?|(?P<m>\d{1,3})\s*(?:phút|p\b))",
     re.IGNORECASE,
 )
 _TRAVEL_AFTER_RE = re.compile(
     r"(?:mất|tốn|khoảng|tầm|cần)\s*"
-    r"(?:(?P<h>\d{1,2})\s*(?:tiếng|giờ|h)\s*(?:(?P<hm>\d{1,2})\s*(?:phút|p)?|(?P<half>rưỡi))?|(?P<m>\d{1,3})\s*(?:phút|p\b))"
+    r"(?:(?P<h>\d{1,2})\s*(?:tiếng|giờ|h|g)\s*(?:(?P<hm>\d{1,2})\s*(?:phút|p)?|(?P<half>rưỡi))?|(?P<m>\d{1,3})\s*(?:phút|p\b))"
     r"\s*(?:để\s*)?(?:di\s*chuyển|đi\s*lại|đi\s*xe|chạy\s*qua|đi\s*đường)",
     re.IGNORECASE,
 )
+_BARE_DURATION_RE = re.compile(
+    r"^\s*(?:khoảng|tầm|chừng|mất|tốn|cỡ|độ|đi\s*mất|chỉ)?\s*"
+    r"(?:(?P<half_only>nửa\s*(?:tiếng|giờ))|"
+    r"(?P<h>\d{1,2})\s*(?:tiếng|giờ|h|g)\s*(?:(?P<hm>\d{1,2})\s*(?:phút|p)?|(?P<half>rưỡi))?|"
+    r"(?P<m>\d{1,3})\s*(?:phút|p)?)"
+    r"(?:\s*(?:thôi|á|nha|nhé|nhỉ|ạ|đi\s*lại|di\s*chuyển))?\s*[.!?]?\s*$",
+    re.IGNORECASE,
+)
+_TIME_RANGE_CHECK_RE = re.compile(
+    r"\d{1,2}\s*(?:[:hg]\d{0,2}|\s*rưỡi|\s*giờ)\s*[-–đếntới]+\s*\d{1,2}",
+    re.IGNORECASE,
+)
+
+_EXPLICIT_DATE_CUE_RE = re.compile(
+    r"(?:thứ\s*[2-7]|\bt[2-7]\b|chủ\s*nhật|\bcn\b|hôm\s+nay|ngày\s+mai|\bmai\b|ngày\s+mốt|ngày\s+kia|"
+    r"(?:ngày\s*)?\d{1,2}/\d{1,2}(?:/\d{2,4})?|tuần\s+(?:này|sau|tới)|hàng\s+tuần|hằng\s+tuần|"
+    r"mỗi\s+(?:tuần|ngày|thứ\s*[2-7]|chủ\s*nhật|cn))",
+    re.IGNORECASE,
+)
+_RECURRENCE_CUE_RE = re.compile(
+    r"(?:hàng\s+tuần|hằng\s+tuần|mỗi\s+tuần|mỗi\s+(?:thứ\s*[2-7]|chủ\s*nhật|cn)|"
+    r"tất\s+cả\s+các\s+(?:thứ\s*[2-7]|chủ\s*nhật))",
+    re.IGNORECASE,
+)
+_UNTIL_EXACT_DATE_RE = re.compile(
+    r"(?:cho\s+)?(?:tới|đến)\s+(?:ngày\s+)?(\d{1,2})/(\d{1,2})(?:/(\d{4}))?",
+    re.IGNORECASE,
+)
+_UNTIL_MONTH_PHASE_RE = re.compile(
+    r"(?:cho\s+)?(?:tới|đến)\s+(?:(?P<phase>đầu|giữa|cuối|hết)\s+)?tháng\s*(?P<month>\d{1,2})(?:/(?P<year>\d{4}))?",
+    re.IGNORECASE,
+)
+_REPEAT_WEEKS_RE = re.compile(r"(?:trong|lặp(?:\s+trong)?)\s*(\d{1,2})\s*tuần|\b(\d{1,2})\s*tuần\s*(?:tới|liên\s*tiếp)", re.IGNORECASE)
+
+_WORK_KEYWORDS = ("làm", "ca ", "ca tối", "ca sáng", "ca chiều", "ca đêm", "shift", "part-time", "bán hàng", "phục vụ", "gia sư")
+_PERSONAL_KEYWORDS = (
+    "cầu lông",
+    "đánh cầu",
+    "gym",
+    "thể thao",
+    "đá bóng",
+    "bóng đá",
+    "bơi",
+    "chạy bộ",
+    "tập thể dục",
+    "đi chơi",
+    "gặp bạn",
+    "câu lạc bộ",
+    "clb",
+    "xem phim",
+)
+
+
+@dataclass(frozen=True)
+class RecurrenceSpec:
+    """Parsed weekly recurrence specification from Vietnamese text."""
+
+    is_weekly: bool
+    until_date: date | None = None
+    weeks_count: int = DEFAULT_RECURRING_WEEKS
+    used_default_weeks: bool = False
 
 
 def current_week_monday(reference_date: date | None = None) -> date:
@@ -36,7 +102,105 @@ def current_week_monday(reference_date: date | None = None) -> date:
     return ref - timedelta(days=ref.weekday())
 
 
-def extract_user_travel_minutes(text: str) -> float | None:
+def has_explicit_date_cue(text: str) -> bool:
+    """Return True if text explicitly states a weekday, date, or recurrence cue."""
+    return bool(_EXPLICIT_DATE_CUE_RE.search(text or ""))
+
+
+def extract_recurrence_spec(text: str, reference_date: date | None = None) -> RecurrenceSpec:
+    """Detect weekly recurrence and optional end date / week count from Vietnamese text."""
+    if not _RECURRENCE_CUE_RE.search(text or ""):
+        return RecurrenceSpec(is_weekly=False)
+    ref = reference_date or datetime.now(TZ_VN).date()
+
+    exact_m = _UNTIL_EXACT_DATE_RE.search(text)
+    if exact_m:
+        dd, mm = int(exact_m.group(1)), int(exact_m.group(2))
+        yy = int(exact_m.group(3)) if exact_m.group(3) else (ref.year + 1 if mm < ref.month else ref.year)
+        try:
+            return RecurrenceSpec(is_weekly=True, until_date=date(yy, mm, dd), used_default_weeks=False)
+        except ValueError:
+            pass
+
+    month_m = _UNTIL_MONTH_PHASE_RE.search(text)
+    if month_m:
+        mm = int(month_m.group("month"))
+        if 1 <= mm <= 12:
+            yy = int(month_m.group("year")) if month_m.group("year") else (ref.year + 1 if mm < ref.month else ref.year)
+            phase = (month_m.group("phase") or "đầu").lower()
+            if phase == "đầu":
+                day_num = 7
+            elif phase == "giữa":
+                day_num = 15
+            else:
+                day_num = calendar.monthrange(yy, mm)[1]
+            return RecurrenceSpec(is_weekly=True, until_date=date(yy, mm, day_num), used_default_weeks=False)
+
+    wks_m = _REPEAT_WEEKS_RE.search(text)
+    if wks_m:
+        n_wks = int(wks_m.group(1) or wks_m.group(2))
+        return RecurrenceSpec(
+            is_weekly=True,
+            weeks_count=max(1, min(MAX_RECURRING_WEEKS, n_wks)),
+            used_default_weeks=False,
+        )
+
+    return RecurrenceSpec(is_weekly=True, weeks_count=DEFAULT_RECURRING_WEEKS, used_default_weeks=True)
+
+
+def expand_weekly_recurrence(
+    events: list[ScheduleEvent],
+    spec: RecurrenceSpec,
+    reference_date: date | None = None,
+) -> list[ScheduleEvent]:
+    """Expand weekly recurring events across future weeks (>= reference_date) with unique IDs."""
+    if not spec.is_weekly or not events:
+        return events
+    ref = reference_date or datetime.now(TZ_VN).date()
+    expanded: list[ScheduleEvent] = []
+    seen_keys: set[tuple[str, str]] = set()
+
+    for ev in events:
+        delta = ev.end_at - ev.start_at
+        d0 = ev.start_at.date()
+        while d0 < ref:
+            d0 += timedelta(days=7)
+
+        target_dates: list[date] = []
+        if spec.until_date is not None:
+            cur = d0
+            while cur <= spec.until_date and len(target_dates) < MAX_RECURRING_WEEKS:
+                target_dates.append(cur)
+                cur += timedelta(days=7)
+            if not target_dates:
+                target_dates.append(d0)
+        else:
+            for k in range(spec.weeks_count):
+                target_dates.append(d0 + timedelta(days=7 * k))
+
+        base_id = re.sub(r"_\d{8}$", "", ev.event_id)
+        for cur_d in target_dates:
+            if len(expanded) >= MAX_EXPANDED_EVENTS:
+                return expanded
+            new_start = ev.start_at.replace(year=cur_d.year, month=cur_d.month, day=cur_d.day)
+            new_end = new_start + delta
+            key = (ev.title.strip().lower(), new_start.isoformat())
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            expanded.append(
+                ev.model_copy(
+                    update={
+                        "event_id": f"{base_id}_{cur_d.strftime('%Y%m%d')}",
+                        "start_at": new_start,
+                        "end_at": new_end,
+                    }
+                )
+            )
+    return expanded
+
+
+def extract_user_travel_minutes(text: str, allow_bare_duration: bool = False) -> float | None:
     """Extract user-supplied travel duration in minutes from Vietnamese text, or None."""
     for pattern in (_TRAVEL_BEFORE_RE, _TRAVEL_AFTER_RE):
         match = pattern.search(text)
@@ -54,7 +218,37 @@ def extract_user_travel_minutes(text: str) -> float | None:
             continue
         if 0 <= mins <= 240:
             return float(mins)
+
+    if allow_bare_duration and not _TIME_RANGE_CHECK_RE.search(text):
+        bare = _BARE_DURATION_RE.match(text)
+        if bare:
+            if bare.group("half_only"):
+                return 30.0
+            if bare.group("h"):
+                mins = int(bare.group("h")) * 60
+                if bare.group("hm"):
+                    mins += int(bare.group("hm"))
+                elif bare.group("half"):
+                    mins += 30
+            elif bare.group("m"):
+                mins = int(bare.group("m"))
+            else:
+                return None
+            if 0 <= mins <= 240:
+                return float(mins)
     return None
+
+
+def classify_event_type(text: str, default_type: str = "study") -> tuple[str, bool]:
+    """Classify Vietnamese activity text into (event_type, is_fixed)."""
+    low = text.lower()
+    if any(kw in low for kw in _WORK_KEYWORDS):
+        return "work", False
+    if any(kw in low for kw in _PERSONAL_KEYWORDS):
+        return "personal", False
+    if default_type == "work":
+        return "work", False
+    return "study", True
 
 
 class TextLLMBackend(Protocol):
@@ -92,7 +286,9 @@ class QwenTextBackend:
         if self.load_in_4bit:
             kwargs["quantization_config"] = BitsAndBytesConfig(
                 load_in_4bit=True,
+                bnb_4bit_quant_type="nf4",
                 bnb_4bit_compute_dtype=torch.float16,
+                bnb_4bit_use_double_quant=True,
             )
         model = AutoModelForCausalLM.from_pretrained(self.model_id, **kwargs)
         if self.lora_path and (self.lora_path / "adapter_config.json").exists():
@@ -124,7 +320,7 @@ class QwenTextBackend:
             enable_thinking=False,
         )
         inputs = self._tokenizer([text], return_tensors="pt").to(self._model.device)
-        output_ids = self._model.generate(**inputs, max_new_tokens=600, do_sample=False)
+        output_ids = self._model.generate(**inputs, max_new_tokens=384, do_sample=False)
         generated = output_ids[0][inputs.input_ids.shape[1] :]
         return self._tokenizer.decode(generated, skip_special_tokens=True).strip()
 
@@ -133,6 +329,8 @@ class QwenTextBackend:
         system_prompt: str,
         user_prompt: str,
         history: list[dict[str, str]] | None = None,
+        max_new_tokens: int = 220,
+        temperature: float = 0.45,
     ) -> str:
         """Run non-thinking inference for natural multi-turn Vietnamese NLG/chat."""
         self._ensure_loaded()
@@ -153,10 +351,11 @@ class QwenTextBackend:
         inputs = self._tokenizer([text], return_tensors="pt").to(self._model.device)
         output_ids = self._model.generate(
             **inputs,
-            max_new_tokens=256,
+            max_new_tokens=max_new_tokens,
             do_sample=True,
-            temperature=0.6,
-            top_p=0.9,
+            temperature=temperature,
+            top_p=0.88,
+            repetition_penalty=1.08,
         )
         generated = output_ids[0][inputs.input_ids.shape[1] :]
         return self._tokenizer.decode(generated, skip_special_tokens=True).strip()
@@ -166,10 +365,11 @@ class RuleFallbackTextBackend:
     """Deterministic offline parser for Vietnamese schedule snippets (used in CPU tests)."""
 
     _TIME_RANGE_RE = re.compile(
-        r"(?P<sh>\d{1,2})(?:[:h](?P<sm>\d{2})|h|\s*rưỡi|\s*giờ)?\s*(?P<s_half>rưỡi)?\s*[-–đếntới]+\s*(?P<eh>\d{1,2})(?:[:h](?P<em>\d{2})|h|\s*rưỡi|\s*giờ)?\s*(?P<e_half>rưỡi)?(?:\s*(?P<ampm>chiều|tối|đêm|sáng))?"
+        r"(?P<sh>\d{1,2})(?:[:hg](?P<sm>\d{2})|[hg]|\s*rưỡi|\s*giờ)?\s*(?P<s_half>rưỡi)?\s*[-–đếntới]+\s*(?P<eh>\d{1,2})(?:[:hg](?P<em>\d{2})|[hg]|\s*rưỡi|\s*giờ)?\s*(?P<e_half>rưỡi)?(?:\s*(?P<ampm>chiều|tối|đêm|sáng))?",
+        re.IGNORECASE,
     )
     _PERIOD_TO_TIME_RE = re.compile(
-        r"(?:từ\s+)?(?P<period>sáng|trưa|chiều|tối)\s*(?:đến|tới|-|–)\s*(?P<eh>\d{1,2})(?:[:h](?P<em>\d{2})|h|\s*rưỡi|\s*giờ)?\s*(?P<e_half>rưỡi)?(?:\s*(?P<ampm>chiều|tối|đêm|sáng))?",
+        r"(?:từ\s+)?(?P<period>sáng|trưa|chiều|tối)\s*(?:đến|tới|-|–)\s*(?P<eh>\d{1,2})(?:[:hg](?P<em>\d{2})|[hg]|\s*rưỡi|\s*giờ)?\s*(?P<e_half>rưỡi)?(?:\s*(?P<ampm>chiều|tối|đêm|sáng))?",
         re.IGNORECASE,
     )
     _PERIOD_START = {"sáng": (7, 30), "trưa": (12, 0), "chiều": (13, 0), "tối": (18, 0)}
@@ -180,7 +380,11 @@ class RuleFallbackTextBackend:
 
     def _detect_target_dates(self, segment: str, base_day: datetime) -> list[datetime]:
         lower = segment.lower()
-        explicit_m = re.search(r"(?:ngày\s*)?(\d{1,2})/(\d{1,2})(?:/(\d{4}))?", lower)
+        # Strip end-of-recurrence phrases so 'đến 15/02' isn't treated as the start date
+        cleaned_lower = _UNTIL_EXACT_DATE_RE.sub("", lower)
+        cleaned_lower = _UNTIL_MONTH_PHASE_RE.sub("", cleaned_lower)
+
+        explicit_m = re.search(r"(?:ngày\s*)?(\d{1,2})/(\d{1,2})(?:/(\d{4}))?", cleaned_lower)
         if explicit_m:
             dd, mm = int(explicit_m.group(1)), int(explicit_m.group(2))
             yy = int(explicit_m.group(3)) if explicit_m.group(3) else self.reference_date.year
@@ -188,41 +392,67 @@ class RuleFallbackTextBackend:
                 return [datetime(yy, mm, dd, tzinfo=TZ_VN)]
             except ValueError:
                 pass
-        if "ngày mai" in lower or re.search(r"\bmai\b", lower):
+        if "ngày mốt" in cleaned_lower or "ngày kia" in cleaned_lower:
+            d = self.reference_date + timedelta(days=2)
+            return [datetime(d.year, d.month, d.day, tzinfo=TZ_VN)]
+        if "ngày mai" in cleaned_lower or re.search(r"\bmai\b", cleaned_lower):
             d = self.reference_date + timedelta(days=1)
             return [datetime(d.year, d.month, d.day, tzinfo=TZ_VN)]
-        if "hôm nay" in lower:
+        if "hôm nay" in cleaned_lower:
             d = self.reference_date
             return [datetime(d.year, d.month, d.day, tzinfo=TZ_VN)]
-        week_shift = 7 if "tuần sau" in lower else 0
-        range_m = re.search(r"thứ\s*([2-7])\s*(?:đến|tới|-)\s*thứ\s*([2-7])", lower)
+        week_shift = 7 if ("tuần sau" in cleaned_lower or "tuần tới" in cleaned_lower) else 0
+        range_m = re.search(r"thứ\s*([2-7])\s*(?:đến|tới|-)\s*thứ\s*([2-7])", cleaned_lower)
         if range_m:
             d1, d2 = int(range_m.group(1)), int(range_m.group(2))
             if d1 <= d2:
                 return [base_day + timedelta(days=(d - 2) + week_shift) for d in range(d1, d2 + 1)]
-        if "chủ nhật" in lower or re.search(r"\bcn\b", lower):
+        if "chủ nhật" in cleaned_lower or re.search(r"\bcn\b", cleaned_lower):
             return [base_day + timedelta(days=6 + week_shift)]
-        single_m = re.search(r"thứ\s*([2-7])", lower)
+        single_m = re.search(r"thứ\s*([2-7])", cleaned_lower)
         if single_m:
             return [base_day + timedelta(days=(int(single_m.group(1)) - 2) + week_shift)]
         return [base_day + timedelta(days=week_shift)]
 
     def generate_json(self, prompt: str) -> str:
-        """Extract time ranges (including 8h-12h, 7 rưỡi, explicit dates, multi-day) into JSON list."""
+        """Extract time ranges (including 8h-12h, 7g30, 7 rưỡi, explicit dates, multi-day) into JSON list."""
         student_match = re.search(r"(SV\d{3,})", prompt, re.IGNORECASE)
         student_id = student_match.group(1).upper() if student_match else "SV001"
         base_day = datetime.strptime(self.default_date, "%Y-%m-%d").replace(tzinfo=TZ_VN)
 
         events: list[dict[str, Any]] = []
         idx = 0
-        for segment in re.split(r",(?![^()]*\))|[;\n]+", prompt):
-            target_dates = self._detect_target_dates(segment, base_day)
+        raw_segments = [s.strip() for s in re.split(r",(?![^()]*\))|[;\n]+", prompt) if s.strip()]
+        shared_loc: str | None = None
+        shared_dates: list[datetime] | None = None
+        for seg in raw_segments:
+            if not self._TIME_RANGE_RE.search(seg) and not self._PERIOD_TO_TIME_RE.search(seg):
+                if has_explicit_date_cue(seg) and shared_dates is None:
+                    shared_dates = self._detect_target_dates(seg, base_day)
+                lm = re.search(
+                    r"(?:tại|ở)\s+([^\n,;]+?)(?=\s+(?:từ|lúc|rồi|và|xong|thì|vào\s+(?:mỗi|thứ)|mỗi\s+thứ|hàng\s+tuần|có\s+nên|\d{1,2}[:hg])|$)",
+                    seg,
+                    re.IGNORECASE,
+                )
+                if lm and shared_loc is None:
+                    shared_loc = lm.group(1).strip(" .")
+
+        for segment in raw_segments:
+            if not self._TIME_RANGE_RE.search(segment) and not self._PERIOD_TO_TIME_RE.search(segment):
+                continue
+            target_dates = (
+                self._detect_target_dates(segment, base_day)
+                if has_explicit_date_cue(segment)
+                else (shared_dates or self._detect_target_dates(segment, base_day))
+            )
+            seg_lower = segment.lower()
+            seg_period = "chiều" if re.search(r"\bchiều\b", seg_lower) else ("tối" if re.search(r"\btối\b", seg_lower) else "")
             loc_match = re.search(
-                r"(?:tại|ở)\s+([^\n,;]+?)(?=\s+(?:từ|lúc|rồi|và|xong|thì|có\s+nên|\d{1,2}[:h])|$)",
+                r"(?:tại|ở)\s+([^\n,;]+?)(?=\s+(?:từ|lúc|rồi|và|xong|thì|vào\s+(?:mỗi|thứ)|mỗi\s+thứ|hàng\s+tuần|có\s+nên|\d{1,2}[:hg])|$)",
                 segment,
                 re.IGNORECASE,
             )
-            seg_loc = loc_match.group(1).strip(" .") if loc_match else None
+            seg_loc = loc_match.group(1).strip(" .") if loc_match else shared_loc
             sub_parts = re.split(r"\s+(?:rồi|và|xong)\s+", segment)
             for part in sub_parts:
                 match = self._TIME_RANGE_RE.search(part)
@@ -232,6 +462,8 @@ class RuleFallbackTextBackend:
                     eh = int(match.group("eh"))
                     em = 30 if (match.group("e_half") or "rưỡi" in part[match.start("eh") :]) else int(match.group("em") or 0)
                     ampm = (match.group("ampm") or "").lower()
+                    if not ampm and seg_period and 1 <= sh <= 6 and 1 <= eh <= 11:
+                        ampm = seg_period
                     if ampm in ("chiều", "tối") and eh < 12:
                         eh += 12
                     if sh <= 6 and ampm in ("chiều", "tối"):
@@ -256,19 +488,21 @@ class RuleFallbackTextBackend:
                     flags=re.IGNORECASE,
                 ).strip()
                 part_loc_m = re.search(
-                    r"(?:tại|ở)\s+([^\n,;]+?)(?=\s+(?:từ|lúc|rồi|và|xong|thì|có\s+nên|\d{1,2}[:h])|$)",
+                    r"(?:tại|ở)\s+([^\n,;]+?)(?=\s+(?:từ|lúc|rồi|và|xong|thì|vào\s+(?:mỗi|thứ)|mỗi\s+thứ|hàng\s+tuần|có\s+nên|\d{1,2}[:hg])|$)",
                     clean_part,
                     re.IGNORECASE,
                 )
                 location_id = part_loc_m.group(1).strip(" .") if part_loc_m else seg_loc
                 lower = clean_part.lower()
-                is_work = any(kw in lower for kw in ("làm", "ca ", "shift", "part-time"))
-                event_type = "work" if is_work else "study"
+                event_type, is_fixed = classify_event_type(clean_part)
                 difficulty = 5 if ("nặng" in lower or "khó" in lower) else None
 
                 title_txt = clean_part
+                title_txt = _UNTIL_EXACT_DATE_RE.sub("", title_txt)
+                title_txt = _UNTIL_MONTH_PHASE_RE.sub("", title_txt)
+                title_txt = _RECURRENCE_CUE_RE.sub("", title_txt)
                 title_txt = re.sub(
-                    r"^(?:SV\d{3,}\s*:?\s*)?(?:cùng\s+)?(?:(?:thứ\s*[2-7]|chủ\s*nhật|cn|hôm\s+nay|ngày\s+mai|ngày\s+mốt)(?:\s+tuần\s+(?:này|sau))?\s*)?(?:tôi|mình|em)?\s*",
+                    r"^(?:SV\d{3,}\s*:?\s*)?(?:cùng\s+)?(?:(?:sáng|trưa|chiều|tối)\s+)?(?:(?:vào\s+)?(?:mỗi\s+)?(?:thứ\s*[2-7]|chủ\s*nhật|cn|hôm\s+nay|ngày\s+mai|ngày\s+mốt)(?:\s+tuần\s+(?:này|sau|tới))?\s*)?(?:tôi|mình|em)?\s*(?:có\s+lịch\s+)?",
                     "",
                     title_txt,
                     flags=re.IGNORECASE,
@@ -276,11 +510,15 @@ class RuleFallbackTextBackend:
                 title_txt = self._TIME_RANGE_RE.sub("", title_txt)
                 title_txt = self._PERIOD_TO_TIME_RE.sub("", title_txt)
                 title_txt = re.sub(r"(?:tại|ở)\s+[^\n,;]+$", "", title_txt, flags=re.IGNORECASE)
-                title_txt = re.sub(r"\b(?:từ|lúc|đến|tới)\b\s*$", "", title_txt, flags=re.IGNORECASE)
+                title_txt = re.sub(r"\b(?:vào\s+mỗi|từ\s+bây\s+giờ|tôi\s+có\s+lịch|mình\s+có\s+lịch)\b", "", title_txt, flags=re.IGNORECASE)
+                title_txt = re.sub(r"^(?:(?:lúc|từ|vào|đi)\s+)+", "", title_txt, flags=re.IGNORECASE)
+                title_txt = re.sub(r"\b(?:từ|lúc|đến|tới|vào|đi)\b\s*$", "", title_txt, flags=re.IGNORECASE)
+                title_txt = re.sub(r"^(?:tôi|mình|em)\s+(?:có\s+lịch\s+)?(?:đi\s+)?", "", title_txt, flags=re.IGNORECASE)
+                title_txt = re.sub(r"^(?:(?:lúc|từ|vào|đi)\s+)+", "", title_txt, flags=re.IGNORECASE)
                 title_txt = re.sub(r"\s{2,}", " ", title_txt).strip(" ,.-:")
                 if title_txt:
                     title_txt = title_txt[0].upper() + title_txt[1:]
-                fallback_title = title_txt[:60] or ("Ca làm" if is_work else "Môn học")
+                fallback_title = title_txt[:60] or ("Ca làm" if event_type == "work" else "Môn học")
 
                 for day_dt in target_dates:
                     idx += 1
@@ -298,10 +536,10 @@ class RuleFallbackTextBackend:
                             "end_at": end_dt.isoformat(),
                             "difficulty": difficulty,
                             "location_id": location_id,
-                            "is_fixed": not is_work,
-                            "priority": 1 if not is_work else 3,
+                            "is_fixed": is_fixed,
+                            "priority": 1 if is_fixed else 3,
                             "source": "text_parser",
-                            "status": "draft" if is_work else "confirmed",
+                            "status": "draft" if not is_fixed else "confirmed",
                         }
                     )
         return json.dumps(events, ensure_ascii=False)
@@ -317,7 +555,6 @@ def _strip_code_fences(raw: str) -> str:
     if arr_match:
         return arr_match.group(0)
     if cleaned.startswith("["):
-        # Recover complete JSON objects if LLM output was truncated mid-array
         objs = re.findall(r"\{[^{}]*\}", cleaned)
         if objs:
             return "[" + ",".join(objs) + "]"
@@ -328,7 +565,7 @@ _BAD_TZ_RE = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+07:)[^\"]+")
 _CJK_RE = re.compile(r"[\u4E00-\u9FFF]+")
 _TRAILING_PREP_RE = re.compile(r"(?:\s+(?:từ|lúc|đến|tới|ở|tại))+\s*$", re.IGNORECASE)
 _EXPLICIT_END_AMPM_RE = re.compile(
-    r"(?:đến|tới|-|–)\s*(?P<eh>\d{1,2})(?:[:h](?P<em>\d{2})|h|\s*rưỡi|\s*giờ)?\s*(?P<e_half>rưỡi)?\s*(?P<ampm>chiều|tối)",
+    r"(?:đến|tới|-|–)\s*(?P<eh>\d{1,2})(?:[:hg](?P<em>\d{2})|[hg]|\s*rưỡi|\s*giờ)?\s*(?P<e_half>rưỡi)?\s*(?P<ampm>chiều|tối)",
     re.IGNORECASE,
 )
 
@@ -361,7 +598,6 @@ def _snap_single_explicit_end_time(raw_text: str, events: list[ScheduleEvent]) -
         if ev.end_at != target_end:
             updated[0] = ev.model_copy(update={"end_at": target_end})
         return updated
-    # Multi-event guard: repair dropped ':30' on explicit '<h> rưỡi chiều/tối'
     for m in matches:
         if not (m.group("e_half") or "rưỡi" in m.group(0).lower()):
             continue
@@ -386,6 +622,9 @@ def _sanitize_extracted_item(
     fixed.setdefault("student_id", default_student_id)
     fixed.setdefault("event_type", default_event_type)
     fixed["title"] = _clean_title(fixed.get("title"))
+    if fixed.get("event_type") == "study" and any(kw in fixed["title"].lower() for kw in _PERSONAL_KEYWORDS):
+        fixed["event_type"] = "personal"
+        fixed["is_fixed"] = False
     loc_val = fixed.get("location_id")
     if isinstance(loc_val, str):
         loc_val = _CJK_RE.sub("", loc_val).strip()
@@ -409,9 +648,9 @@ def _sanitize_extracted_item(
 
 
 def _parse_hhmm(raw: Any, fallback: tuple[int, int]) -> tuple[int, int]:
-    """Parse flexible LLM time strings ('07:30', '7h30', '7h', '07:30:00', '24:00') safely."""
+    """Parse flexible LLM time strings ('07:30', '7h30', '7g30', '7h', '07:30:00', '24:00') safely."""
     text = str(raw or "").strip().lower()
-    m = re.search(r"(\d{1,2})\s*[:h]\s*(\d{1,2})?", text)
+    m = re.search(r"(\d{1,2})\s*[:hg]\s*(\d{1,2})?", text)
     if m:
         hh = int(m.group(1))
         mm = int(m.group(2) or 0)
@@ -436,7 +675,6 @@ def _expand_compact_items(
             continue
         sh, sm = _parse_hhmm(item.get("start"), (8, 0))
         eh, em = _parse_hhmm(item.get("end"), (12, 0))
-        # Guard against LLM outputting 00:00 for vague "từ sáng" when ending in daytime/afternoon
         if sh == 0 and sm == 0 and 8 <= eh <= 20:
             sh, sm = 7, 30
         target_days: list[datetime] = []
@@ -459,15 +697,17 @@ def _expand_compact_items(
             e_dt = day_dt.replace(hour=eh % 24, minute=em)
             if e_dt <= s_dt:
                 e_dt += timedelta(days=1)
+            raw_type = item.get("type") or item.get("event_type") or "study"
+            raw_fixed = item.get("fixed") if "fixed" in item else item.get("is_fixed", raw_type == "study")
             expanded.append(
                 {
                     "title": item.get("title") or "Sự kiện",
-                    "event_type": item.get("type") or item.get("event_type") or "study",
+                    "event_type": raw_type,
                     "start_at": s_dt.isoformat(),
                     "end_at": e_dt.isoformat(),
                     "difficulty": item.get("diff") if "diff" in item else item.get("difficulty"),
                     "location_id": item.get("loc") if "loc" in item else item.get("location_id"),
-                    "is_fixed": item.get("fixed") if "fixed" in item else item.get("is_fixed", False),
+                    "is_fixed": bool(raw_fixed),
                     "source": "qwen3_4b",
                 }
             )
@@ -484,8 +724,12 @@ def _align_explicit_relative_dates(
     if not events:
         return events
     body = raw_text.rsplit("Văn bản:", 1)[-1].lower()
+    # Ignore end-date clauses ('tới ngày 15/02', 'đến đầu tháng 2') when anchoring start date
+    body = _UNTIL_EXACT_DATE_RE.sub("", body)
+    body = _UNTIL_MONTH_PHASE_RE.sub("", body)
+
     base_day = date.fromisoformat(base_date) if base_date else current_week_monday(reference_date)
-    week_shift = 7 if "tuần sau" in body else 0
+    week_shift = 7 if ("tuần sau" in body or "tuần tới" in body) else 0
 
     cues: list[date] = []
     for m in re.finditer(r"(?:ngày\s*)?(\d{1,2})/(\d{1,2})(?:/(\d{4}))?", body):

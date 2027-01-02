@@ -6,7 +6,7 @@
   <title>TimeManager AI — Trợ lý Xếp lịch và Dự báo Quá tải</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <style>
@@ -19,13 +19,13 @@
       --border: #e2e8f0;
       --border-subtle: #eef2f6;
       --text: #0f172a;
-      --text-muted: #475569;
-      --text-faint: #64748b;
-      --brand: #0284c7;
-      --brand-hover: #0369a1;
-      --success: #059669;
-      --success-hover: #047857;
-      --danger: #dc2626;
+      --text-muted: #334155;
+      --text-faint: #475569;
+      --brand: #0369a1;
+      --brand-hover: #075985;
+      --success: #047857;
+      --success-hover: #065f46;
+      --danger: #b91c1c;
       --study-bg: #e0f2fe;
       --study-border: #38bdf8;
       --study-accent: #0284c7;
@@ -34,6 +34,10 @@
       --work-border: #34d399;
       --work-accent: #059669;
       --work-text: #064e3b;
+      --personal-bg: #ede9fe;
+      --personal-border: #a78bfa;
+      --personal-accent: #7c3aed;
+      --personal-text: #4c1d95;
       --warn-bg: #fffbeb;
       --warn-border: #fcd34d;
       --warn-title: #b45309;
@@ -56,10 +60,10 @@
       --text: #f8fafc;
       --text-muted: #cbd5e1;
       --text-faint: #94a3b8;
-      --brand: #0ea5e9;
-      --brand-hover: #0284c7;
-      --success: #10b981;
-      --success-hover: #059669;
+      --brand: #0284c7;
+      --brand-hover: #0369a1;
+      --success: #059669;
+      --success-hover: #047857;
       --danger: #f87171;
       --study-bg: rgba(14, 116, 144, 0.34);
       --study-border: rgba(56, 189, 248, 0.55);
@@ -69,6 +73,10 @@
       --work-border: rgba(52, 211, 153, 0.55);
       --work-accent: #34d399;
       --work-text: #d1fae5;
+      --personal-bg: rgba(124, 58, 237, 0.32);
+      --personal-border: rgba(167, 139, 250, 0.55);
+      --personal-accent: #a78bfa;
+      --personal-text: #ede9fe;
       --warn-bg: rgba(245, 158, 11, 0.14);
       --warn-border: rgba(251, 191, 36, 0.40);
       --warn-title: #fbbf24;
@@ -83,20 +91,20 @@
 
     /* Layer 3: Component Classes */
     html, body {
-      font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+      font-family: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
       background-color: var(--bg);
       color: var(--text);
     }
     .tabular-nums { font-variant-numeric: tabular-nums; }
     .tm-header { background: var(--surface); border-bottom: 1px solid var(--border); }
     .tm-card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; }
-    .tm-segment { background: var(--surface-subtle); padding: 3px; border-radius: 10px; display: inline-flex; gap: 2px; }
+    .tm-segment { background: var(--surface-subtle); padding: 4px; border-radius: 10px; display: inline-flex; gap: 3px; }
     .tm-seg-btn {
       color: var(--text-muted);
       border-radius: 7px;
       font-size: 12px;
       font-weight: 500;
-      padding: 5px 10px;
+      padding: 7px 12px;
       cursor: pointer;
       transition: background-color 150ms ease, color 150ms ease;
     }
@@ -114,12 +122,13 @@
       cursor: pointer;
       transition: background-color 150ms ease, border-color 150ms ease;
     }
-    .tm-btn:hover { background: var(--surface-hover); }
+    .tm-btn:hover:not(:disabled) { background: var(--surface-hover); }
+    .tm-btn:disabled { opacity: 0.45; cursor: not-allowed; }
     .tm-btn-primary {
       background: var(--brand);
       color: #ffffff;
       cursor: pointer;
-      transition: background-color 150ms ease, opacity 150ms ease;
+      transition: background-color 150ms ease;
     }
     .tm-btn-primary:hover { background: var(--brand-hover); }
     .tm-btn-save {
@@ -134,9 +143,10 @@
       background: var(--surface-subtle);
       border: 1px solid var(--border);
       color: var(--text);
+      transition: border-color 150ms ease, box-shadow 150ms ease;
     }
     .tm-input::placeholder { color: var(--text-faint); }
-    .tm-input:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.22); }
+    .tm-input:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.14); }
     .tm-bubble-user { background: var(--user-bg); border: 1px solid var(--user-border); }
     .tm-bubble-ai { background: var(--ai-bg); border: 1px solid var(--ai-border); }
     .tm-ev-study {
@@ -151,31 +161,43 @@
       border-left: 3px solid var(--work-accent);
       color: var(--work-text);
     }
-    .tm-warn-item {
-      background: var(--warn-bg);
-      border: 1px solid var(--warn-border);
-      color: var(--warn-text);
+    .tm-ev-personal {
+      background: var(--personal-bg);
+      border: 1px solid var(--personal-border);
+      border-left: 3px solid var(--personal-accent);
+      color: var(--personal-text);
     }
-    .tm-cal-col {
-      background: var(--bg);
-      border: 1px solid var(--border);
-    }
-    .tm-cal-col[data-today="true"] { border-color: var(--brand); }
-    .tm-month-cell {
-      background: var(--surface);
-      border: 1px solid var(--border);
+    .tm-ev-del {
+      opacity: 0;
+      width: 16px;
+      height: 16px;
+      border-radius: 4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(15, 23, 42, 0.12);
+      color: currentColor;
       cursor: pointer;
-      transition: background-color 150ms ease, border-color 150ms ease;
+      transition: opacity 120ms ease, background-color 120ms ease;
+      flex-shrink: 0;
     }
-    .tm-month-cell:hover { background: var(--surface-subtle); }
-    .tm-month-cell[data-outside="true"] { background: var(--bg); opacity: 0.52; }
+    .group:hover .tm-ev-del,
+    .tm-ev-del:focus-visible { opacity: 1; }
+    .tm-ev-del:hover { background: var(--danger); color: #ffffff; }
+    @media (hover: none) {
+      .tm-ev-del { opacity: 0.85; }
+    }
+    .tm-warn-item { background: var(--warn-bg); border: 1px solid var(--warn-border); color: var(--warn-text); }
+    .tm-cal-col { background: var(--surface-subtle); border: 1px solid var(--border-subtle); }
+    .tm-cal-col[data-today="true"] { background: var(--surface); border-color: var(--brand); }
+    .tm-month-cell { background: var(--surface); border: 1px solid var(--border-subtle); cursor: pointer; transition: border-color 150ms ease, background-color 150ms ease; }
+    .tm-month-cell:hover { border-color: var(--brand); background: var(--surface-subtle); }
+    .tm-month-cell[data-outside="true"] { opacity: 0.45; }
     .tm-month-cell[data-today="true"] { border-color: var(--brand); box-shadow: inset 0 0 0 1px var(--brand); }
-    button:focus-visible, input:focus-visible, textarea:focus-visible {
-      outline: 2px solid var(--brand);
-      outline-offset: 1px;
-    }
+    .tm-drop-active { outline: 2px dashed var(--brand); outline-offset: -4px; }
+    :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
     @media (prefers-reduced-motion: reduce) {
-      * { transition: none !important; animation: none !important; }
+      *, *::before, *::after { transition: none !important; animation: none !important; }
     }
   </style>
 </head>
@@ -198,26 +220,34 @@
 
   <main class="flex-1 min-h-0 max-w-[1600px] w-full mx-auto p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 lg:grid-rows-[minmax(0,1fr)] gap-3.5 lg:overflow-hidden">
     <!-- Left Column: 40% Chat -->
-    <section class="tm-card lg:col-span-5 flex flex-col min-h-0 overflow-hidden h-[68vh] lg:h-full">
+    <section id="chatSection" class="tm-card lg:col-span-5 flex flex-col min-h-0 overflow-hidden h-[68vh] lg:h-full">
       <div id="chatBox" class="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-4 space-y-3 text-sm"></div>
 
-      <form id="chatForm" class="p-3 space-y-2 shrink-0" style="border-top:1px solid var(--border)">
+      <form id="chatForm" class="p-3.5 space-y-2.5 shrink-0" style="border-top:1px solid var(--border)">
+        <div id="pastePreview" class="hidden items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-xs" style="background:var(--surface-subtle);border:1px solid var(--border)">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div id="pastePreviewThumb" class="w-10 h-10 rounded-lg overflow-hidden shrink-0 bg-white flex items-center justify-center" style="border:1px solid var(--border)"></div>
+            <div class="min-w-0">
+              <div id="pastePreviewName" class="font-semibold truncate"></div>
+              <div class="text-[11px]" style="color:var(--text-faint)">Bấm Gửi để phân tích ảnh</div>
+            </div>
+          </div>
+          <button id="clearPasteBtn" type="button" aria-label="Bỏ ảnh đã dán" class="tm-btn rounded-lg p-2 shrink-0">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+          </button>
+        </div>
+
         <div class="flex flex-wrap items-center gap-2 text-xs">
-          <label class="tm-btn inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg font-medium">
+          <label class="tm-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-lg font-medium">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/></svg>
             <span>Đính kèm tệp</span>
-            <input id="fileInput" type="file" accept=".png,.jpg,.jpeg,.csv,.txt" class="hidden" />
+            <input id="fileInput" type="file" accept=".png,.jpg,.jpeg,.webp,.csv,.txt" class="hidden" />
           </label>
-          <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg" style="background:var(--surface-subtle);border:1px solid var(--border)">
-            <label for="travelMinutesInput" class="text-xs font-medium whitespace-nowrap" style="color:var(--text-muted)">Thời gian di chuyển</label>
-            <input id="travelMinutesInput" type="number" min="0" max="240" step="5" placeholder="Số phút"
-              class="tm-input tabular-nums w-24 rounded-md px-2 py-0.5 text-xs" style="background:var(--surface)" />
-            <span class="text-xs" style="color:var(--text-faint)">phút</span>
-          </div>
         </div>
+
         <div class="flex gap-2 items-end">
-          <textarea id="textInput" rows="2" placeholder="Nhập lịch học, ca làm hoặc câu hỏi..."
-            class="tm-input flex-1 rounded-xl px-3 py-2 text-sm resize-none"></textarea>
+          <textarea id="textInput" rows="2" aria-label="Nhập tin nhắn"
+            class="tm-input flex-1 rounded-xl px-3.5 py-2.5 text-sm resize-none"></textarea>
           <button type="submit" class="tm-btn-primary min-h-[44px] inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-semibold shrink-0">
             <span>Gửi</span>
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M13 5l7 7-7 7"/></svg>
@@ -230,28 +260,29 @@
     <section class="lg:col-span-7 flex flex-col gap-3.5 min-h-0 lg:h-full">
       <!-- Calendar Card -->
       <div class="tm-card p-3.5 flex flex-col flex-1 min-h-[420px] lg:min-h-0 overflow-hidden">
-        <!-- Toolbar Row 1: Schedule source tabs + Save/Clear actions -->
+        <!-- Toolbar Row 1: Schedule source tabs + Save/Cancel/Clear actions -->
         <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5" style="border-bottom:1px solid var(--border-subtle)">
           <div class="tm-segment" role="tablist" aria-label="Nguồn lịch">
             <button type="button" data-cal-tab="proposed" data-active="true" class="cal-tab tm-seg-btn">Lịch đề xuất</button>
             <button type="button" data-cal-tab="before" data-active="false" class="cal-tab tm-seg-btn">Lịch hiện tại</button>
             <button type="button" data-cal-tab="saved" data-active="false" class="cal-tab tm-seg-btn">Lịch đã lưu</button>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <span id="confirmMsg" class="text-[11px] font-medium hidden sm:inline" style="color:var(--text-faint)"></span>
-            <button id="clearSavedBtn" type="button" class="cursor-pointer text-xs font-medium px-2 py-1.5 rounded-lg hover:underline" style="color:var(--danger)">Xóa đã lưu</button>
-            <button id="confirmBtn" type="button" disabled class="tm-btn-save rounded-lg px-3.5 py-1.5 text-xs font-semibold">Lưu lịch</button>
+            <button id="cancelProposalBtn" type="button" disabled class="tm-btn rounded-lg px-3 py-2 text-xs font-medium">Hủy đề xuất</button>
+            <button id="clearSavedBtn" type="button" class="cursor-pointer text-xs font-medium px-2.5 py-2 rounded-lg hover:underline" style="color:var(--danger)">Xóa đã lưu</button>
+            <button id="confirmBtn" type="button" disabled class="tm-btn-save rounded-lg px-3.5 py-2 text-xs font-semibold">Lưu lịch</button>
           </div>
         </div>
 
         <!-- Toolbar Row 2: Date navigation + Legend + Week/Month switch -->
         <div class="flex flex-wrap items-center justify-between gap-2 py-2.5">
           <div class="flex items-center gap-1.5">
-            <button id="calPrevBtn" type="button" aria-label="Kỳ trước" class="tm-btn rounded-lg p-1.5">
+            <button id="calPrevBtn" type="button" aria-label="Kỳ trước" class="tm-btn rounded-lg p-2">
               <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
             </button>
-            <button id="calTodayBtn" type="button" class="tm-btn rounded-lg px-2.5 py-1 text-xs font-medium">Hôm nay</button>
-            <button id="calNextBtn" type="button" aria-label="Kỳ sau" class="tm-btn rounded-lg p-1.5">
+            <button id="calTodayBtn" type="button" class="tm-btn rounded-lg px-3 py-2 text-xs font-medium">Hôm nay</button>
+            <button id="calNextBtn" type="button" aria-label="Kỳ sau" class="tm-btn rounded-lg p-2">
               <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
             </button>
             <span id="calPeriodTitle" class="ml-1.5 text-xs sm:text-sm font-semibold tabular-nums"></span>
@@ -260,6 +291,7 @@
             <div class="hidden sm:flex items-center gap-2.5 text-[11px]" style="color:var(--text-muted)">
               <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--study-accent)"></span>Học</span>
               <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--work-accent)"></span>Làm việc</span>
+              <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:var(--personal-accent)"></span>Cá nhân</span>
             </div>
             <div class="tm-segment" role="group" aria-label="Chế độ xem lịch">
               <button type="button" data-cal-view="week" data-active="true" class="cal-view-btn tm-seg-btn">Tuần</button>
@@ -296,10 +328,15 @@
       ? DEFAULT_BACKEND_URL
       : savedUrl.trim().replace(/\/$/, '');
 
+    const chatSection = document.getElementById('chatSection');
     const chatBox = document.getElementById('chatBox');
-    const travelMinutesInput = document.getElementById('travelMinutesInput');
+    const textInput = document.getElementById('textInput');
+    const pastePreview = document.getElementById('pastePreview');
+    const pastePreviewThumb = document.getElementById('pastePreviewThumb');
+    const pastePreviewName = document.getElementById('pastePreviewName');
     const confirmMsg = document.getElementById('confirmMsg');
     const confirmBtn = document.getElementById('confirmBtn');
+    const cancelProposalBtn = document.getElementById('cancelProposalBtn');
     const themeLabel = document.getElementById('themeLabel');
     const themeIcon = document.getElementById('themeIcon');
 
@@ -307,6 +344,10 @@
     let lastProposed = [];
     let lastValidProposed = [];
     let lastUnresolvedConflict = false;
+    let awaitingTravel = false;
+    let pendingDraftText = '';
+    let pendingImageFile = null;
+    let pendingImageUrl = '';
     let activeCalTab = 'proposed';
     let activeCalView = 'week';
     let calCursorDate = new Date();
@@ -356,21 +397,73 @@
       return monday;
     }
 
-    function getUserTravelMinutes() {
-      const raw = travelMinutesInput.value.trim();
-      if (raw === '') return null;
-      const num = Number(raw);
-      return Number.isFinite(num) && num >= 0 ? Math.min(240, num) : null;
-    }
-
     function getSavedSchedule() {
       try { return JSON.parse(localStorage.getItem('tm_saved_schedule') || '[]'); } catch { return []; }
+    }
+
+    function setSavedSchedule(list) {
+      localStorage.setItem('tm_saved_schedule', JSON.stringify(list));
     }
 
     function syncSegButtons(selector, key, activeVal) {
       document.querySelectorAll(selector).forEach(b => {
         b.setAttribute('data-active', String(b.dataset[key] === activeVal));
       });
+    }
+
+    function syncActionButtons() {
+      const hasDraft = lastBefore.length > 0 || lastProposed.length > 0 || awaitingTravel;
+      cancelProposalBtn.disabled = !hasDraft;
+      confirmBtn.disabled = lastUnresolvedConflict || awaitingTravel || lastProposed.length === 0;
+    }
+
+    function clearProposalState(statusText = '') {
+      lastBefore = [];
+      lastProposed = [];
+      lastValidProposed = [];
+      lastUnresolvedConflict = false;
+      awaitingTravel = false;
+      pendingDraftText = '';
+      document.getElementById('violationsList').innerHTML = '<li>Chưa có cảnh báo.</li>';
+      if (shapChartInstance) {
+        shapChartInstance.destroy();
+        shapChartInstance = null;
+      }
+      confirmMsg.textContent = statusText;
+      syncActionButtons();
+      renderActiveCalendar();
+    }
+
+    async function clearAllSchedules() {
+      localStorage.removeItem('tm_saved_schedule');
+      clearProposalState('Đã xóa toàn bộ lịch');
+      try { await fetch('/api/schedule?student_id=SV001', { method: 'DELETE' }); } catch {}
+    }
+
+    async function deleteSingleEvent(eventId, sourceTab) {
+      if (!eventId) return;
+      if (sourceTab === 'saved') {
+        const nextSaved = getSavedSchedule().filter(e => e.event_id !== eventId);
+        setSavedSchedule(nextSaved);
+        try {
+          await fetch(`/api/schedule?student_id=SV001&event_id=${encodeURIComponent(eventId)}`, { method: 'DELETE' });
+        } catch {}
+        confirmMsg.textContent = 'Đã xóa sự kiện';
+        renderActiveCalendar();
+        return;
+      }
+      lastProposed = lastProposed.filter(e => e.event_id !== eventId);
+      lastBefore = lastBefore.filter(e => e.event_id !== eventId);
+      lastValidProposed = lastValidProposed.filter(e => e.event_id !== eventId);
+      confirmMsg.textContent = 'Đã xóa sự kiện khỏi đề xuất';
+      syncActionButtons();
+      renderActiveCalendar();
+    }
+
+    function getEventClass(ev) {
+      if (ev.event_type === 'work') return 'tm-ev-work';
+      if (ev.event_type === 'personal') return 'tm-ev-personal';
+      return 'tm-ev-study';
     }
 
     function renderActiveCalendar() {
@@ -384,6 +477,14 @@
           <div class="tm-warn-item rounded-xl p-4 text-xs leading-relaxed">
             <p class="font-semibold mb-1" style="color:var(--warn-title)">Không thể đề xuất lịch hợp lệ</p>
             <p>Phát hiện lịch cố định bị trùng giờ nên hệ thống không thể tự sắp xếp lại. Vui lòng xem tab Lịch hiện tại và kiểm tra lại thời khóa biểu.</p>
+          </div>`;
+        return;
+      }
+      if (activeCalTab === 'proposed' && awaitingTravel) {
+        document.getElementById('calendarView').innerHTML = `
+          <div class="tm-warn-item rounded-xl p-4 text-xs leading-relaxed">
+            <p class="font-semibold mb-1" style="color:var(--warn-title)">Đang chờ thời gian di chuyển</p>
+            <p>Hãy trả lời số phút di chuyển trong khung chat để hệ thống kiểm tra xung đột và lập đề xuất chính xác.</p>
           </div>`;
         return;
       }
@@ -429,6 +530,15 @@
       renderActiveCalendar();
     };
 
+    cancelProposalBtn.onclick = () => clearProposalState('Đã hủy lịch đề xuất');
+
+    document.getElementById('clearSavedBtn').onclick = async () => {
+      localStorage.removeItem('tm_saved_schedule');
+      try { await fetch('/api/schedule?student_id=SV001', { method: 'DELETE' }); } catch {}
+      confirmMsg.textContent = 'Đã xóa lịch đã lưu';
+      renderActiveCalendar();
+    };
+
     function escapeHtml(str) {
       return String(str ?? '')
         .replace(/[\u4E00-\u9FFF\u0E00-\u0E7F\u3040-\u30FF\uAC00-\uD7AF]/g, '')
@@ -460,7 +570,7 @@
 
     addMsg(
       'assistant',
-      'Chào bạn! Hãy nhập lịch học, ca làm việc hoặc tải tệp ảnh lịch để kiểm tra xung đột và dự báo quá tải.\nNếu di chuyển giữa hai địa điểm khác nhau, hãy nhập thêm số phút ở ô Thời gian di chuyển.'
+      'Chào bạn! Hãy nhập lịch học, ca làm việc hoặc dán ảnh thời khóa biểu để mình kiểm tra xung đột và dự báo quá tải. Khi có hai địa điểm khác nhau sát giờ, mình sẽ hỏi thẳng thời gian di chuyển ngay trong đoạn chat.'
     );
 
     let calWeekScrolled = false;
@@ -527,7 +637,7 @@
       const nowTop = (nowMin / 60) * PX_PER_HOUR;
 
       const headerHtml = `
-        <div class="sticky top-0 z-20 grid grid-cols-[44px_repeat(7,minmax(78px,1fr))] gap-1.5 pb-1.5 text-center items-center" style="background:var(--surface)">
+        <div class="sticky top-0 z-20 grid grid-cols-[40px_repeat(7,minmax(68px,1fr))] gap-1 pb-1.5 text-center items-center" style="background:var(--surface)">
           <div></div>
           ${days.map(d => `
             <div class="flex flex-col items-center gap-0.5 py-0.5">
@@ -560,12 +670,17 @@
           const height = Math.max(24, ((item.eMin - item.sMin) / 60) * PX_PER_HOUR);
           const e = item.ev;
           const loc = (!e.location_id || e.location_id === 'null') ? '' : e.location_id;
-          const cls = e.event_type === 'work' ? 'tm-ev-work' : 'tm-ev-study';
+          const cls = getEventClass(e);
           const tip = `${e.title} · ${e.start_at.slice(11, 16)}–${e.end_at.slice(11, 16)}${loc ? ' · ' + loc : ''}`;
-          return `<div class="absolute rounded-md px-1.5 py-0.5 text-[10px] leading-tight overflow-hidden ${cls}" style="top:${top}px;height:${height}px;${posStyle}" title="${escapeHtml(tip)}">
-            <div class="font-semibold truncate">${escapeHtml(e.title)}</div>
+          return `<div class="group absolute rounded-md px-1.5 py-0.5 text-[10px] leading-tight overflow-hidden ${cls}" style="top:${top}px;height:${height}px;${posStyle}" title="${escapeHtml(tip)}">
+            <div class="flex items-start justify-between gap-1">
+              <div class="font-semibold truncate flex-1">${escapeHtml(e.title)}</div>
+              <button type="button" data-del-eid="${escapeHtml(e.event_id)}" aria-label="Xóa sự kiện" class="tm-ev-del">
+                <svg class="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/></svg>
+              </button>
+            </div>
             <div class="tabular-nums opacity-90 whitespace-nowrap">${escapeHtml(e.start_at.slice(11, 16))}–${escapeHtml(e.end_at.slice(11, 16))}</div>
-            ${height >= 42 && loc ? `<div class="opacity-75 truncate">${escapeHtml(loc)}</div>` : ''}
+            ${height >= 44 && loc ? `<div class="opacity-75 truncate">${escapeHtml(loc)}</div>` : ''}
           </div>`;
         }).join('');
         const nowMarker = days[colIdx].isToday
@@ -574,7 +689,13 @@
         return `<div class="tm-cal-col relative rounded-xl overflow-hidden" data-today="${days[colIdx].isToday}" style="height:${TOTAL_HEIGHT}px">${hourLines}${cards}${nowMarker}</div>`;
       }).join('');
 
-      el.innerHTML = `<div class="min-w-[600px] pb-3">${headerHtml}<div class="grid grid-cols-[44px_repeat(7,minmax(78px,1fr))] gap-1.5 items-start pt-2"><div class="relative" style="height:${TOTAL_HEIGHT}px">${hourLabels}</div>${colsHtml}</div></div>`;
+      el.innerHTML = `<div class="min-w-[540px] pb-3">${headerHtml}<div class="grid grid-cols-[40px_repeat(7,minmax(68px,1fr))] gap-1 items-start pt-2"><div class="relative" style="height:${TOTAL_HEIGHT}px">${hourLabels}</div>${colsHtml}</div></div>`;
+      el.querySelectorAll('[data-del-eid]').forEach(btn => {
+        btn.onclick = (ev) => {
+          ev.stopPropagation();
+          deleteSingleEvent(btn.dataset.delEid, activeCalTab);
+        };
+      });
       if (!calWeekScrolled) {
         el.scrollTop = 7 * PX_PER_HOUR;
         calWeekScrolled = true;
@@ -620,30 +741,41 @@
         const extra = dayEvents.length - visible.length;
         const pills = visible.map(e => {
           const loc = (!e.location_id || e.location_id === 'null') ? '' : e.location_id;
-          const cls = e.event_type === 'work' ? 'tm-ev-work' : 'tm-ev-study';
+          const cls = getEventClass(e);
           const tip = `${e.title} · ${e.start_at.slice(11, 16)}–${e.end_at.slice(11, 16)}${loc ? ' · ' + loc : ''}`;
-          return `<div class="rounded px-1.5 py-0.5 text-[10px] leading-tight truncate ${cls}" title="${escapeHtml(tip)}"><span class="tabular-nums">${escapeHtml(e.start_at.slice(11, 16))}</span> ${escapeHtml(e.title)}</div>`;
+          return `<div class="group relative rounded px-1.5 py-0.5 text-[10px] leading-tight truncate ${cls}" title="${escapeHtml(tip)}">
+            <span class="tabular-nums">${escapeHtml(e.start_at.slice(11, 16))}</span> ${escapeHtml(e.title)}
+            <button type="button" data-del-eid="${escapeHtml(e.event_id)}" aria-label="Xóa sự kiện" class="tm-ev-del absolute right-0.5 top-1/2 -translate-y-1/2">
+              <svg class="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+          </div>`;
         }).join('');
         const extraHtml = extra > 0 ? `<div class="text-[10px] font-medium px-1" style="color:var(--text-faint)">+${extra} sự kiện</div>` : '';
         cells.push(`
-          <button type="button" data-month-day="${iso}" data-outside="${!inMonth}" data-today="${isToday}" class="tm-month-cell text-left align-top rounded-xl p-1.5 min-h-[78px] flex flex-col gap-1">
+          <div role="button" tabindex="0" data-month-day="${iso}" data-outside="${!inMonth}" data-today="${isToday}" class="tm-month-cell text-left align-top rounded-xl p-1.5 min-h-[78px] flex flex-col gap-1">
             <span class="tabular-nums text-[11px] font-semibold inline-flex items-center justify-center ${isToday ? 'w-5 h-5 rounded-full text-white' : ''}" style="${isToday ? 'background:var(--brand)' : ''}">${cur.getDate()}</span>
             <div class="space-y-0.5 w-full overflow-hidden">${pills}${extraHtml}</div>
-          </button>
+          </div>
         `);
       }
 
       el.innerHTML = `
-        <div class="min-w-[580px]">
-          <div class="grid grid-cols-7 gap-1.5 mb-1.5 text-center">
+        <div class="min-w-[520px]">
+          <div class="grid grid-cols-7 gap-1 mb-1.5 text-center">
             ${dayLabels.map(lbl => `<div class="text-[11px] font-semibold py-1" style="color:var(--text-faint)">${lbl}</div>`).join('')}
           </div>
-          <div class="grid grid-cols-7 gap-1.5">${cells.join('')}</div>
+          <div class="grid grid-cols-7 gap-1">${cells.join('')}</div>
         </div>`;
 
-      el.querySelectorAll('[data-month-day]').forEach(btn => {
-        btn.onclick = () => {
-          const [y, m, d] = btn.dataset.monthDay.split('-').map(Number);
+      el.querySelectorAll('[data-del-eid]').forEach(btn => {
+        btn.onclick = (ev) => {
+          ev.stopPropagation();
+          deleteSingleEvent(btn.dataset.delEid, activeCalTab);
+        };
+      });
+      el.querySelectorAll('[data-month-day]').forEach(cell => {
+        cell.onclick = () => {
+          const [y, m, d] = cell.dataset.monthDay.split('-').map(Number);
           calCursorDate = new Date(y, m - 1, d);
           activeCalView = 'week';
           syncSegButtons('.cal-view-btn', 'calView', 'week');
@@ -658,22 +790,15 @@
         if (res.ok) {
           const d = await res.json();
           if (Array.isArray(d.events)) {
-            localStorage.setItem('tm_saved_schedule', JSON.stringify(d.events));
+            setSavedSchedule(d.events);
           }
         }
       } catch {}
       if (activeCalTab === 'saved') renderActiveCalendar();
     }
 
-    document.getElementById('clearSavedBtn').onclick = async () => {
-      localStorage.removeItem('tm_saved_schedule');
-      lastValidProposed = [];
-      try { await fetch('/api/schedule?student_id=SV001', { method: 'DELETE' }); } catch {}
-      if (activeCalTab === 'saved') renderActiveCalendar();
-      confirmMsg.textContent = 'Đã xóa lịch đã lưu';
-    };
-
     renderActiveCalendar();
+    syncActionButtons();
     syncSavedFromNeon();
     setInterval(() => { if (activeCalView === 'week') renderActiveCalendar(); }, 60000);
 
@@ -711,14 +836,57 @@
       weekly_load_change: 'Thay đổi tải tuần',
     };
 
-    function renderResult(data) {
+    async function renderResult(data) {
       chatHistory.push({ role: 'assistant', content: data.explanation_vi });
       addMsg('assistant', data.explanation_vi);
-      if (data.is_chat) return;
+
+      if (typeof data.pending_draft_text === 'string') {
+        pendingDraftText = data.pending_draft_text;
+      }
+      if (data.action === 'clear_proposal') {
+        clearProposalState('Đã hủy lịch đề xuất');
+        return;
+      }
+      if (data.action === 'clear_all') {
+        await clearAllSchedules();
+        return;
+      }
+      if (data.action === 'delete_events') {
+        const deletedIds = new Set(data.deleted_event_ids || []);
+        if (deletedIds.size > 0) {
+          const curSaved = getSavedSchedule();
+          const filteredSaved = curSaved.filter(e => !deletedIds.has(e.event_id));
+          if (filteredSaved.length !== curSaved.length) {
+            setSavedSchedule(filteredSaved);
+            for (const eid of deletedIds) {
+              try {
+                await fetch(`/api/schedule?student_id=SV001&event_id=${encodeURIComponent(eid)}`, { method: 'DELETE' });
+              } catch {}
+            }
+          }
+        }
+        lastBefore = data.before_events || [];
+        lastProposed = data.proposed_events || [];
+        lastValidProposed = lastProposed;
+        lastUnresolvedConflict = false;
+        awaitingTravel = false;
+        confirmMsg.textContent = `Đã xóa ${deletedIds.size} sự kiện`;
+        syncActionButtons();
+        renderActiveCalendar();
+        return;
+      }
+
+      if (data.is_chat) {
+        syncActionButtons();
+        return;
+      }
+
       lastBefore = data.before_events || [];
       lastProposed = data.proposed_events || [];
       lastUnresolvedConflict = Boolean(data.has_unresolved_conflict);
-      if (lastUnresolvedConflict) {
+      awaitingTravel = Boolean(data.awaiting_travel);
+
+      if (lastUnresolvedConflict || awaitingTravel) {
         activeCalTab = 'before';
         syncSegButtons('.cal-tab', 'calTab', 'before');
       } else if (lastProposed.length) {
@@ -726,28 +894,27 @@
         activeCalTab = 'proposed';
         syncSegButtons('.cal-tab', 'calTab', 'proposed');
       }
-      const focusEvents = lastUnresolvedConflict ? lastBefore : lastProposed;
-      if (focusEvents.length) {
-        const firstDt = new Date(focusEvents[0].start_at);
-        if (!Number.isNaN(firstDt.getTime())) {
-          const curMon = getMondayOf(calCursorDate);
-          const curSun = new Date(curMon);
-          curSun.setDate(curMon.getDate() + 6);
-          const anyInView = focusEvents.some(e => {
-            const dt = new Date(e.start_at);
-            if (Number.isNaN(dt.getTime())) return false;
-            return activeCalView === 'month'
-              ? (dt.getFullYear() === calCursorDate.getFullYear() && dt.getMonth() === calCursorDate.getMonth())
-              : (dt >= curMon && dt <= new Date(curSun.getFullYear(), curSun.getMonth(), curSun.getDate(), 23, 59, 59));
-          });
-          if (!anyInView) {
+
+      if (data.focus_date) {
+        const [fy, fm, fd] = data.focus_date.split('-').map(Number);
+        if (fy && fm && fd) {
+          calCursorDate = new Date(fy, fm - 1, fd);
+        }
+      } else {
+        const focusEvents = (lastUnresolvedConflict || awaitingTravel) ? lastBefore : lastProposed;
+        if (focusEvents.length) {
+          const firstDt = new Date(focusEvents[0].start_at);
+          if (!Number.isNaN(firstDt.getTime())) {
             calCursorDate = new Date(firstDt.getFullYear(), firstDt.getMonth(), firstDt.getDate());
           }
         }
       }
+
       renderActiveCalendar();
-      confirmBtn.disabled = lastUnresolvedConflict || lastProposed.length === 0;
-      confirmMsg.textContent = lastUnresolvedConflict ? 'Cần sửa trùng lịch cố định' : '';
+      syncActionButtons();
+      confirmMsg.textContent = lastUnresolvedConflict
+        ? 'Cần sửa trùng lịch cố định'
+        : (awaitingTravel ? 'Chờ thời gian di chuyển' : '');
 
       const vEl = document.getElementById('violationsList');
       const filteredV = (data.violations || []).filter(v => v.conclusion !== 'RequireRescheduling');
@@ -782,12 +949,77 @@
       });
     }
 
+    function setPastedImage(file) {
+      if (!file) return;
+      clearPastedImage();
+      pendingImageFile = file;
+      pendingImageUrl = URL.createObjectURL(file);
+      const img = document.createElement('img');
+      img.src = pendingImageUrl;
+      img.alt = 'Ảnh dán vào đoạn chat';
+      img.className = 'w-full h-full object-cover';
+      pastePreviewThumb.replaceChildren(img);
+      pastePreviewName.textContent = file.name || 'Ảnh chụp màn hình';
+      pastePreview.classList.remove('hidden');
+      pastePreview.classList.add('flex');
+      textInput.focus();
+    }
+
+    function clearPastedImage() {
+      pendingImageFile = null;
+      if (pendingImageUrl) {
+        URL.revokeObjectURL(pendingImageUrl);
+        pendingImageUrl = '';
+      }
+      pastePreviewThumb.replaceChildren();
+      pastePreview.classList.add('hidden');
+      pastePreview.classList.remove('flex');
+    }
+
+    document.getElementById('clearPasteBtn').onclick = clearPastedImage;
+
+    async function handleImageUpload(file, caption = '') {
+      const imgUrl = URL.createObjectURL(file);
+      const label = caption ? `${caption}\nẢnh lịch: ${file.name || 'ảnh dán'}` : `Ảnh lịch: ${file.name || 'ảnh dán'}`;
+      addMsg('user', label, '', imgUrl);
+      const loadingEl = addMsg('assistant', 'Đang đọc ảnh bảng lịch và phân tích...', 'loadingImg');
+      try {
+        const fd = new FormData();
+        fd.append('file', file, file.name || 'pasted_schedule.png');
+        fd.append('target_person', 'An');
+        fd.append('student_id', 'SV001');
+        fd.append('include_alt', 'true');
+        fd.append('use_gpu', 'true');
+        fd.append('client_today', toLocalIsoDate(new Date()));
+        if (caption) fd.append('caption', caption);
+        const res = await fetch(`${BACKEND_URL}/api/analyze-image`, {
+          method: 'POST',
+          headers: { 'ngrok-skip-browser-warning': 'true' },
+          body: fd,
+        });
+        if (res.ok) {
+          loadingEl.remove();
+          await renderResult(await res.json());
+          return;
+        }
+        const errData = await res.json().catch(() => null);
+        if (errData?.detail) {
+          loadingEl.remove();
+          addMsg('assistant', String(errData.detail));
+          return;
+        }
+      } catch {}
+      loadingEl.remove();
+      addMsg('assistant', 'Không thể kết nối tới máy chủ AI để phân tích ảnh. Vui lòng kiểm tra Colab T4 đang chạy và thử lại.');
+    }
+
     async function handleSend(text) {
       addMsg('user', text);
       const historyPayload = chatHistory.slice(-8);
       chatHistory.push({ role: 'user', content: text });
       const loadingEl = addMsg('assistant', 'Đang xử lý...', 'loadingMsg');
-      const combinedContext = [...getSavedSchedule(), ...lastValidProposed]
+      const activeWorkingEvents = lastProposed.length ? lastProposed : lastBefore;
+      const combinedContext = [...getSavedSchedule(), ...activeWorkingEvents]
         .map(({ is_saved, ...rest }) => rest)
         .filter((ev, idx, arr) => arr.findIndex(x => x.start_at === ev.start_at && x.title === ev.title) === idx);
       try {
@@ -802,14 +1034,15 @@
             history: historyPayload,
             saved_events: combinedContext,
             pending_before_events: lastBefore.map(({ is_saved, ...rest }) => rest),
-            travel_minutes: getUserTravelMinutes(),
+            pending_draft_text: pendingDraftText,
+            awaiting_travel: awaitingTravel,
             client_today: toLocalIsoDate(new Date()),
           }),
           signal: AbortSignal.timeout(60000),
         });
         if (res.ok) {
           loadingEl.remove();
-          renderResult(await res.json());
+          await renderResult(await res.json());
           return;
         }
       } catch {}
@@ -817,22 +1050,72 @@
       addMsg('assistant', 'Không thể kết nối tới máy chủ AI. Vui lòng kiểm tra Colab T4 đang chạy và thử lại.');
     }
 
-    document.getElementById('textInput').addEventListener('keydown', (e) => {
+    async function submitComposer() {
+      const txt = textInput.value.trim();
+      if (pendingImageFile) {
+        const fileToSend = pendingImageFile;
+        clearPastedImage();
+        textInput.value = '';
+        await handleImageUpload(fileToSend, txt);
+        return;
+      }
+      if (!txt) return;
+      textInput.value = '';
+      await handleSend(txt);
+    }
+
+    textInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
-        const txt = e.target.value.trim();
-        e.target.value = '';
-        if (txt) handleSend(txt);
+        submitComposer();
       }
     });
 
     document.getElementById('chatForm').onsubmit = (e) => {
       e.preventDefault();
-      const txt = document.getElementById('textInput').value.trim();
-      if (!txt) return;
-      document.getElementById('textInput').value = '';
-      handleSend(txt);
+      submitComposer();
     };
+
+    // Clipboard Paste (Ctrl+V) image support
+    function handleClipboardPaste(e) {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of items) {
+        if (item.type && item.type.startsWith('image/')) {
+          const blob = item.getAsFile();
+          if (blob) {
+            e.preventDefault();
+            const ext = item.type.split('/')[1] || 'png';
+            const namedFile = new File([blob], `clipboard_${Date.now()}.${ext}`, { type: item.type });
+            setPastedImage(namedFile);
+            return;
+          }
+        }
+      }
+    }
+    textInput.addEventListener('paste', handleClipboardPaste);
+    chatSection.addEventListener('paste', handleClipboardPaste);
+
+    // Drag-and-drop image / CSV support onto chat panel
+    chatSection.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      chatSection.classList.add('tm-drop-active');
+    });
+    chatSection.addEventListener('dragleave', () => {
+      chatSection.classList.remove('tm-drop-active');
+    });
+    chatSection.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      chatSection.classList.remove('tm-drop-active');
+      const file = e.dataTransfer?.files?.[0];
+      if (!file) return;
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith('.csv') || lower.endsWith('.txt')) {
+        handleSend(await file.text());
+      } else if (file.type.startsWith('image/')) {
+        setPastedImage(file);
+      }
+    });
 
     document.getElementById('fileInput').onchange = async (e) => {
       const file = e.target.files[0];
@@ -843,38 +1126,7 @@
         handleSend(await file.text());
         return;
       }
-      const imgUrl = URL.createObjectURL(file);
-      addMsg('user', `Tải ảnh lịch: ${file.name}`, '', imgUrl);
-      const loadingEl = addMsg('assistant', 'Đang đọc ảnh bảng phân ca và phân tích...', 'loadingImg');
-      try {
-        const fd = new FormData();
-        fd.append('file', file);
-        fd.append('target_person', 'An');
-        fd.append('student_id', 'SV001');
-        fd.append('include_alt', 'true');
-        fd.append('use_gpu', 'true');
-        fd.append('client_today', toLocalIsoDate(new Date()));
-        const userTravel = getUserTravelMinutes();
-        if (userTravel !== null) fd.append('travel_minutes', String(userTravel));
-        const res = await fetch(`${BACKEND_URL}/api/analyze-image`, {
-          method: 'POST',
-          headers: { 'ngrok-skip-browser-warning': 'true' },
-          body: fd,
-        });
-        if (res.ok) {
-          loadingEl.remove();
-          renderResult(await res.json());
-          return;
-        }
-        const errData = await res.json().catch(() => null);
-        if (errData?.detail) {
-          loadingEl.remove();
-          addMsg('assistant', String(errData.detail));
-          return;
-        }
-      } catch {}
-      loadingEl.remove();
-      addMsg('assistant', 'Không thể kết nối tới máy chủ AI để phân tích ảnh. Vui lòng kiểm tra Colab T4 đang chạy và thử lại.');
+      await handleImageUpload(file);
     };
 
     confirmBtn.onclick = async () => {
@@ -882,7 +1134,7 @@
         ...rest,
         event_id: rest.event_id || `EVT_${rest.start_at.slice(11, 16).replace(':', '')}_${idx + 1}`,
       }));
-      localStorage.setItem('tm_saved_schedule', JSON.stringify(cleanToSave));
+      setSavedSchedule(cleanToSave);
       if (activeCalTab === 'saved') renderActiveCalendar();
 
       try {
