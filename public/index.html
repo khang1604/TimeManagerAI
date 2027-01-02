@@ -1058,7 +1058,7 @@
             travel_minutes: knownTravelMinutes,
             client_today: toLocalIsoDate(new Date()),
           }),
-          signal: AbortSignal.timeout(60000),
+          signal: AbortSignal.timeout(150000),
         });
         if (res.ok) {
           data = await res.json();

@@ -19,7 +19,7 @@ TZ_VN = timezone(timedelta(hours=7))
 DEFAULT_MODEL_ID = "Qwen/Qwen3-4B-Instruct-2507"
 DEFAULT_RECURRING_WEEKS = 4
 MAX_RECURRING_WEEKS = 16
-MAX_EXPANDED_EVENTS = 80
+MAX_EXPANDED_EVENTS = 120
 
 _PERSONAL_KEYWORDS = (
     "cầu lông",
@@ -216,7 +216,10 @@ class QwenTextBackend:
             enable_thinking=False,
         )
         inputs = self._tokenizer([text], return_tensors="pt").to(self._model.device)
-        output_ids = self._model.generate(**inputs, max_new_tokens=256, do_sample=False)
+        import torch
+
+        with torch.inference_mode():
+            output_ids = self._model.generate(**inputs, max_new_tokens=256, do_sample=False, use_cache=True)
         generated = output_ids[0][inputs.input_ids.shape[1] :]
         return self._tokenizer.decode(generated, skip_special_tokens=True).strip()
 
@@ -225,7 +228,7 @@ class QwenTextBackend:
         system_prompt: str,
         user_prompt: str,
         history: list[dict[str, str]] | None = None,
-        max_new_tokens: int = 384,
+        max_new_tokens: int = 900,
     ) -> str:
         """Run deterministic greedy JSON generation on base Qwen3-4B (temporarily disabling LoRA if loaded)."""
         self._ensure_loaded()
@@ -243,9 +246,11 @@ class QwenTextBackend:
             enable_thinking=False,
         )
         inputs = self._tokenizer([text], return_tensors="pt").to(self._model.device)
+        import torch
+
         adapter_ctx = self._model.disable_adapter() if hasattr(self._model, "disable_adapter") else nullcontext()
-        with adapter_ctx:
-            output_ids = self._model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False)
+        with torch.inference_mode(), adapter_ctx:
+            output_ids = self._model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False, use_cache=True)
         generated = output_ids[0][inputs.input_ids.shape[1] :]
         return self._tokenizer.decode(generated, skip_special_tokens=True).strip()
 
@@ -254,7 +259,7 @@ class QwenTextBackend:
         system_prompt: str,
         user_prompt: str,
         history: list[dict[str, str]] | None = None,
-        max_new_tokens: int = 160,
+        max_new_tokens: int = 200,
         temperature: float = 0.35,
         use_adapter: bool = False,
     ) -> str:
@@ -274,12 +279,14 @@ class QwenTextBackend:
             enable_thinking=False,
         )
         inputs = self._tokenizer([text], return_tensors="pt").to(self._model.device)
+        import torch
+
         adapter_ctx = (
             self._model.disable_adapter()
             if (not use_adapter and hasattr(self._model, "disable_adapter"))
             else nullcontext()
         )
-        with adapter_ctx:
+        with torch.inference_mode(), adapter_ctx:
             output_ids = self._model.generate(
                 **inputs,
                 max_new_tokens=max_new_tokens,
@@ -287,6 +294,7 @@ class QwenTextBackend:
                 temperature=temperature if temperature > 0.0 else None,
                 top_p=0.85 if temperature > 0.0 else None,
                 repetition_penalty=1.1,
+                use_cache=True,
             )
         generated = output_ids[0][inputs.input_ids.shape[1] :]
         return self._tokenizer.decode(generated, skip_special_tokens=True).strip()
@@ -394,11 +402,36 @@ def _parse_hhmm(raw: Any, fallback: tuple[int, int]) -> tuple[int, int]:
     return fallback
 
 
+def _parse_weekday_offset(raw_day: Any) -> int:
+    """Map Vietnamese/English weekday label or number (2..7, CN=8/1) to 0..6 offset from Monday."""
+    if isinstance(raw_day, int):
+        return 6 if raw_day in (1, 8) else max(0, min(6, raw_day - 2))
+    txt = str(raw_day or "").strip().lower()
+    if txt.isdigit():
+        d_num = int(txt)
+        return 6 if d_num in (1, 8) else max(0, min(6, d_num - 2))
+    label_map = {
+        "thứ 2": 0, "thu 2": 0, "thư 2": 0, "thứ hai": 0, "t2": 0, "mon": 0, "monday": 0,
+        "thứ 3": 1, "thu 3": 1, "thư 3": 1, "thứ ba": 1, "t3": 1, "tue": 1, "tuesday": 1,
+        "thứ 4": 2, "thu 4": 2, "thư 4": 2, "thứ tư": 2, "t4": 2, "wed": 2, "wednesday": 2,
+        "thứ 5": 3, "thu 5": 3, "thư 5": 3, "thứ năm": 3, "t5": 3, "thu": 3, "thursday": 3,
+        "thứ 6": 4, "thu 6": 4, "thư 6": 4, "thứ sáu": 4, "t6": 4, "fri": 4, "friday": 4,
+        "thứ 7": 5, "thu 7": 5, "thư 7": 5, "thứ bảy": 5, "t7": 5, "sat": 5, "saturday": 5,
+        "chủ nhật": 6, "chu nhat": 6, "cn": 6, "sun": 6, "sunday": 6,
+    }
+    if txt in label_map:
+        return label_map[txt]
+    m_num = re.search(r"([2-7])", txt)
+    if m_num:
+        return int(m_num.group(1)) - 2
+    return 0
+
+
 def _expand_compact_items(
     payload: list[dict[str, Any]],
     base_date: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Expand compact LLM items using `date` or `days: [2..8]` and `start`/`end` into ScheduleEvent dicts."""
+    """Expand compact LLM items using `date` or `days` ('Thứ 2'..'Chủ nhật' or 2..8) and `start`/`end`."""
     resolved_base = base_date or current_week_monday().isoformat()
     base_day = datetime.strptime(resolved_base, "%Y-%m-%d").replace(tzinfo=TZ_VN)
     expanded: list[dict[str, Any]] = []
@@ -418,13 +451,11 @@ def _expand_compact_items(
             except ValueError:
                 pass
         if not target_days:
-            days = item.get("days") or [2]
+            days = item.get("days") or ["Thứ 2"]
             if not isinstance(days, list):
                 days = [days]
             for d in days:
-                d_num = int(d)
-                d_offset = 6 if d_num in (1, 8) else max(0, d_num - 2)
-                target_days.append(base_day + timedelta(days=d_offset))
+                target_days.append(base_day + timedelta(days=_parse_weekday_offset(d)))
         for day_dt in target_days:
             s_dt = day_dt.replace(hour=sh % 24, minute=sm)
             e_dt = day_dt.replace(hour=eh % 24, minute=em)

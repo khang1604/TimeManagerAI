@@ -195,22 +195,95 @@ def test_semantic_nlu_multiturn_shared_location_never_loops() -> None:
             "shared_location": "Hutech Thủ Đức",
             "missing_fields": ["location"],  # even if over-cautious LLM flagged location, all events have loc!
             "events": [
-                {"title": "Học Bảo mật thông tin", "type": "study", "days": [2], "start": "07:30", "end": "11:30", "loc": "Hutech Thủ Đức", "fixed": True},
-                {"title": "Học AI", "type": "study", "days": [2], "start": "12:30", "end": "16:30", "loc": "Hute Duc Thủ Đức", "fixed": True},
+                {"title": "Học Bảo mật thông tin", "type": "study", "days": ["Thứ 2"], "start": "07:30", "end": "11:30", "loc": "Hutech Thủ Đức", "fixed": True},
+                {"title": "Học AI", "type": "study", "days": ["Thứ 2"], "start": "12:30", "end": "16:30", "loc": "Hute Duc Thủ Đức", "fixed": True},
+                {"title": "Học CSDL", "type": "study", "days": ["Thứ 3"], "start": "07:30", "end": "11:30", "loc": "Hutech Thủ Đức", "fixed": True},
+                {"title": "Học Thực hành", "type": "study", "days": ["Thứ 6"], "start": "07:30", "end": "11:30", "loc": "Hutech Thủ Đức", "fixed": True},
             ],
         },
-        nlg_reply="Mình đã xếp lịch học Bảo mật thông tin và AI tại Hutech Thủ Đức cho 3 tuần liên tiếp. Hai buổi cách nhau 60 phút nghỉ nên khá ổn, mức áp lực ở mức Thấp, bạn có muốn lưu lịch này không?",
+        nlg_reply="Mình đã xếp lịch học 4 môn tại Hutech Thủ Đức cho 3 tuần liên tiếp. Mức áp lực hiện ở mức Thấp, bạn có muốn lưu lịch này không?",
     )
     with patch("src.api.server._get_qwen", return_value=fake_loc):
         res = analyze_text(
             AnalyzeTextRequest(
                 text="học cùng tòa nhà hutech thủ đức",
                 use_gpu=True,
-                pending_draft_text="sáng thứ 2 học bảo mật thông tin, chiều thứ 2 học AI, tôi học 3 tuần liên tiếp. sáng 7h30-11h30 chiều 12h30-4h30",
+                pending_draft_text="sáng thứ 2 học bảo mật thông tin, chiều thứ 2 học AI, sáng thứ 3 học CSDL, sáng thứ 6 học thực hành, tôi học 3 tuần liên tiếp. sáng 7h30-11h30 chiều 12h30-4h30",
                 client_today="2027-01-02",
             )
         )
     assert res.get("is_chat", False) is False
     assert res["awaiting_travel"] is False  # typo 'Hute Duc Thủ Đức' snapped to 'Hutech Thủ Đức' -> zero false travel prompt!
-    assert len(res["proposed_events"]) == 6  # 2 events x 3 weeks
+    assert len(res["proposed_events"]) == 12  # 4 events x 3 weeks
     assert all(ev["location_id"] == "Hutech Thủ Đức" for ev in res["proposed_events"])
+    by_title = {}
+    for ev in res["proposed_events"]:
+        by_title.setdefault(ev["title"], []).append(ev["start_at"][:10])
+    assert by_title["Học Bảo mật thông tin"] == ["2027-01-04", "2027-01-11", "2027-01-18"]
+    assert by_title["Học AI"] == ["2027-01-04", "2027-01-11", "2027-01-18"]
+    assert by_title["Học CSDL"] == ["2027-01-05", "2027-01-12", "2027-01-19"]
+    assert by_title["Học Thực hành"] == ["2027-01-08", "2027-01-15", "2027-01-22"]
+
+
+def test_one_month_mixed_weekly_one_off_truncated_salvage_and_vague_prompt() -> None:
+    """1-month prompt expands weekly items 4x while keeping one-off dated events once; truncated JSON salvages cleanly; vague prompt asks."""
+    # 1. Truncated JSON salvage recovers complete event objects safely
+    truncated = (
+        '{"intent":"add_or_update","repeat_weeks":4,"travel_minutes":20,"events":['
+        '{"title":"Học Bảo mật","type":"study","days":["Thứ 2"],"start":"07:30","end":"11:40","loc":"E1-08.16","weekly":true},'
+        '{"title":"Về quê Đồng Nai","type":"personal","date":"2027-01-16","start":"08:00","end":"20:00","loc":"Đồng Nai","weekly":false},'
+        '{"title":"Bị cắt giữa chừng","type":"wor'
+    )
+    salvaged = parse_nlu_decision_json(truncated)
+    assert salvaged is not None
+    assert salvaged.intent == "add_or_update"
+    assert salvaged.repeat_weeks == 4
+    assert salvaged.travel_minutes == 20.0
+    assert len(salvaged.events) == 2
+
+    # 2. Mixed 1-month schedule: weekly classes/work repeat 4x, one-off trip home & workshop appear ONLY once
+    fake_month = _SemanticFakeQwen(
+        {
+            "intent": "add_or_update",
+            "repeat_until": "2027-01-31",
+            "travel_minutes": 20,
+            "events": [
+                {"title": "Bảo mật thông tin", "type": "study", "days": ["Thứ 2"], "start": "07:30", "end": "11:40", "loc": "E1-08.16", "weekly": True, "fixed": True},
+                {"title": "Làm cafe", "type": "work", "days": ["Thứ 6"], "start": "12:00", "end": "16:00", "loc": "The Coffee House Thủ Đức", "weekly": True, "fixed": False},
+                {"title": "Thực hành bảo mật", "type": "study", "days": ["Thứ 6"], "start": "07:30", "end": "11:40", "loc": "E1-10.14", "weekly": True, "fixed": True},
+                {"title": "Về quê Đồng Nai", "type": "personal", "date": "2027-01-16", "start": "08:00", "end": "20:00", "loc": "Đồng Nai", "weekly": False, "fixed": True},
+                {"title": "Hội thảo hướng nghiệp", "type": "study", "date": "2027-01-21", "start": "08:30", "end": "11:00", "loc": "HUTECH E1", "weekly": False, "fixed": True},
+            ],
+        },
+        nlg_reply="Mình đã xếp trọn tháng 1 gồm lịch học, ca làm (đã dời ca Thứ 6 sang 13:00–17:00 để kịp di chuyển 20 phút), hội thảo 21/01 và chuyến về quê 16/01. Mức áp lực ở mức Thấp, bạn có muốn lưu lịch này không?",
+    )
+    with patch("src.api.server._get_qwen", return_value=fake_month):
+        res_m = analyze_text(
+            AnalyzeTextRequest(
+                text="Lịch tháng 1 gồm học, làm thêm, hội thảo 21/01 và về quê 16/01",
+                client_today="2027-01-02",
+            )
+        )
+    assert res_m.get("is_chat", False) is False
+    # 3 weekly x 4 weeks = 12 + 2 one-off = 14 total
+    assert len(res_m["proposed_events"]) == 14
+    home_evs = [e for e in res_m["proposed_events"] if "Về quê" in e["title"]]
+    assert [e["start_at"][:10] for e in home_evs] == ["2027-01-16"]
+    ws_evs = [e for e in res_m["proposed_events"] if "Hội thảo" in e["title"]]
+    assert [e["start_at"][:10] for e in ws_evs] == ["2027-01-21"]
+
+    # 3. Vague 1-month prompt without concrete days/hours/locations -> asks clarification without inventing fake events
+    fake_vague = _SemanticFakeQwen(
+        {"intent": "add_or_update", "events": [], "missing_fields": ["day", "time", "location"]},
+        nlg_reply="Mình hiểu tháng 1 bạn khá bận với việc học, làm thêm, thể thao và về quê, nhưng để lên lịch chính xác bạn cho mình biết rõ các ngày cụ thể, khung giờ bắt đầu–kết thúc và địa điểm từng hoạt động nhé.",
+    )
+    with patch("src.api.server._get_qwen", return_value=fake_vague):
+        res_v = analyze_text(
+            AnalyzeTextRequest(
+                text="Tháng 1 này mình hơi bận, đầu tuần đi học vài buổi, giữa tuần làm thêm ở quán cafe, rảnh chơi thể thao, giữa tháng về quê ăn giỗ...",
+                client_today="2027-01-02",
+            )
+        )
+    assert res_v["needs_clarification"] is True
+    assert res_v["pending_draft_text"]
+    assert "ngày" in res_v["explanation_vi"].lower() and "giờ" in res_v["explanation_vi"].lower()

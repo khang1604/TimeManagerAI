@@ -507,5 +507,5 @@ class TimeManagerController:
             required_all=req_all,
             required_any=req_any,
             forbidden_substrings=forbidden,
-            max_new_tokens=160,
+            max_new_tokens=220,
         )

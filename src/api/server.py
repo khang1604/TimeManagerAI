@@ -25,11 +25,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from src.agent.controller import TimeManagerController
-from src.agent.nlg import GLOBAL_FORBIDDEN_HALLUCINATIONS, clean_nlg_reply, render_grounded_reply
+from src.agent.nlg import (
+    GLOBAL_FORBIDDEN_HALLUCINATIONS,
+    clean_nlg_reply,
+    render_grounded_reply,
+    verify_grounded_reply,
+)
 from src.database.repository import ScheduleRepository
 from src.perception.schemas import ScheduleEvent, WorkShiftCandidate
 from src.perception.semantic_nlu import (
     materialize_nlu_events,
+    split_weekly_and_one_off_raw,
     understand_caption_with_llm,
     understand_turn_with_llm,
 )
@@ -406,19 +412,18 @@ def _build_missing_fields_reply(
     return render_grounded_reply(
         backend,
         task_instruction=(
-            "Hỏi lại sinh viên trong 1-2 câu tiếng Việt tự nhiên để bổ sung ĐỦ các mục còn thiếu trước khi xếp lịch. "
+            "Hỏi lại sinh viên trong 2-3 câu tiếng Việt tự nhiên để bổ sung ĐỦ các mục còn thiếu trước khi xếp lịch. "
             "Không tự đoán ngày/giờ/địa điểm và không hỏi lưu lịch."
         ),
         facts=[
-            f"Nội dung sinh viên đã cung cấp: {combined_text}.",
-            f"Thông tin đã nhận diện được: {', '.join(known_parts) if known_parts else 'chưa đầy đủ'}.",
+            f"Thông tin đã nhận diện được: {', '.join(known_parts) if known_parts else 'chưa đủ ngày/giờ cụ thể'}.",
             f"Thông tin còn thiếu BẮT BUỘC phải hỏi trước khi xếp lịch: {', '.join(missing_labels)}.",
         ],
-        user_message=user_message or combined_text,
+        user_message=(user_message or combined_text)[:900],
         history=None,
         required_groups=tuple(required_groups),
         forbidden_substrings=("lưu lịch", "bấm lưu", "đã xếp lịch", "khu đô thị", "khu phố", *GLOBAL_FORBIDDEN_HALLUCINATIONS),
-        max_new_tokens=110,
+        max_new_tokens=150,
     )
 
 
@@ -615,6 +620,14 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
         intent = semantic_decision.intent
 
         if intent == "out_of_scope":
+            if semantic_decision.reply_vi:
+                cleaned_oos = clean_nlg_reply(semantic_decision.reply_vi)
+                if verify_grounded_reply(
+                    cleaned_oos,
+                    required_any=("lịch", "thời khóa biểu", "ca làm", "hỗ trợ", "phạm vi"),
+                    forbidden_substrings=("```", "def ", "select ", "tuyến số", "paracetamol", "google maps"),
+                ):
+                    return {"is_chat": True, "student_id": req.student_id, "explanation_vi": cleaned_oos}
             return _build_oos_response(raw, req.student_id, backend)
         if intent == "clear_all":
             return _build_clear_all_response(raw, req.student_id, backend)
@@ -671,13 +684,22 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
             )
         else:
             combined_text = f"{req.pending_draft_text.strip()} {raw}" if has_pending_draft else raw
-            parsed = materialize_nlu_events(
-                semantic_decision.events,
+            weekly_raw, one_off_raw = split_weekly_and_one_off_raw(semantic_decision.events)
+            weekly_parsed = materialize_nlu_events(
+                weekly_raw,
                 combined_text=combined_text,
                 student_id=req.student_id,
                 base_date=monday.isoformat(),
                 reference_date=today,
             )
+            one_off_parsed = materialize_nlu_events(
+                one_off_raw,
+                combined_text=combined_text,
+                student_id=req.student_id,
+                base_date=monday.isoformat(),
+                reference_date=today,
+            )
+            parsed = weekly_parsed + one_off_parsed
             if (
                 not parsed
                 and "time" not in semantic_decision.missing_fields
@@ -692,28 +714,54 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
                         base_date=monday.isoformat(),
                         reference_date=today,
                     )
+                    weekly_parsed = list(parsed)
+                    one_off_parsed = []
                 except Exception:
                     parsed = []
-            parsed = _propagate_and_normalize_locations(
-                parsed,
+            weekly_parsed = _propagate_and_normalize_locations(
+                weekly_parsed,
                 shared_loc=semantic_decision.shared_location,
                 overwrite_all=False,
                 source_text=combined_text,
             )
+            one_off_parsed = _propagate_and_normalize_locations(
+                one_off_parsed,
+                shared_loc=semantic_decision.shared_location,
+                overwrite_all=False,
+                source_text=combined_text,
+            )
+            parsed = weekly_parsed + one_off_parsed
             missing_day = "day" in semantic_decision.missing_fields
-            missing_time = not parsed
+            missing_time = ("time" in semantic_decision.missing_fields) or not parsed
             missing_loc = (
                 any(not ev.location_id for ev in parsed)
                 if parsed
                 else (("location" in semantic_decision.missing_fields) and not semantic_decision.shared_location)
             )
             if missing_day or missing_time or missing_loc:
+                fast_clarify: str | None = None
+                if semantic_decision.reply_vi:
+                    req_groups = []
+                    if missing_day:
+                        req_groups.append(("ngày", "thứ", "tuần", "hôm nào"))
+                    if missing_time:
+                        req_groups.append(("giờ", "khung", "lúc mấy", "mấy giờ"))
+                    if missing_loc:
+                        req_groups.append(("địa điểm", "ở đâu", "chỗ nào", "phòng", "cơ sở", "địa chỉ"))
+                    cand_reply = clean_nlg_reply(semantic_decision.reply_vi)
+                    if verify_grounded_reply(
+                        cand_reply,
+                        required_groups=tuple(req_groups),
+                        forbidden_substrings=("lưu lịch", "bấm lưu", "đã xếp lịch", "khu đô thị", "khu phố", *GLOBAL_FORBIDDEN_HALLUCINATIONS),
+                    ):
+                        fast_clarify = cand_reply
                 return {
                     "is_chat": True,
                     "needs_clarification": True,
                     "pending_draft_text": combined_text,
                     "student_id": req.student_id,
-                    "explanation_vi": _build_missing_fields_reply(
+                    "explanation_vi": fast_clarify
+                    or _build_missing_fields_reply(
                         combined_text,
                         parsed,
                         missing_day=missing_day,
@@ -725,11 +773,13 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
                 }
             sem_rec = semantic_decision.to_recurrence_spec(today)
             if sem_rec.is_weekly:
-                parsed = expand_weekly_recurrence(parsed, sem_rec, reference_date=today)
+                expanded_weekly = expand_weekly_recurrence(weekly_parsed, sem_rec, reference_date=today)
+                parsed = expanded_weekly + one_off_parsed
+                one_off_suffix = f" và {len(one_off_parsed)} sự kiện riêng theo ngày cụ thể" if one_off_parsed else ""
                 recurrence_note = (
-                    f"Lịch lặp hàng tuần đã được trải đều tới {sem_rec.until_date.strftime('%d/%m/%Y')} ({len(parsed)} buổi)."
+                    f"Lịch lặp hàng tuần đã được trải đều tới {sem_rec.until_date.strftime('%d/%m/%Y')}{one_off_suffix} (tổng {len(parsed)} buổi)."
                     if sem_rec.until_date is not None
-                    else f"Lịch lặp hàng tuần đã được xếp cho {sem_rec.weeks_count} tuần liên tiếp ({len(parsed)} buổi)."
+                    else f"Lịch lặp hàng tuần đã được xếp cho {sem_rec.weeks_count} tuần liên tiếp{one_off_suffix} (tổng {len(parsed)} buổi)."
                 )
 
     travel_lookup = _build_user_travel_lookup(effective_travel)

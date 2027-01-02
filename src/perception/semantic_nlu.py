@@ -39,6 +39,7 @@ IntentLiteral = Literal[
 MissingFieldLiteral = Literal["day", "time", "location"]
 
 _WEEKDAY_VI = ("Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật")
+_WEEKDAY_EN = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 
 class NluTurnDecision(BaseModel):
@@ -53,6 +54,7 @@ class NluTurnDecision(BaseModel):
     events: list[dict[str, Any]] = Field(default_factory=list)
     missing_fields: list[MissingFieldLiteral] = Field(default_factory=list)
     is_advisory: bool = False
+    reply_vi: str | None = None
 
     def to_recurrence_spec(self, reference_date: date) -> RecurrenceSpec:
         """Convert semantic repeat_weeks / repeat_until into deterministic RecurrenceSpec."""
@@ -101,15 +103,72 @@ def _extract_json_block(raw: str) -> str:
     return cleaned
 
 
+def _salvage_truncated_decision(raw: str) -> dict[str, Any] | None:
+    """Recover complete event objects and metadata if a very long prompt hit max_new_tokens mid-JSON."""
+    if '"intent"' not in raw or '"events"' not in raw:
+        return None
+    intent_m = re.search(r'"intent"\s*:\s*"([^"]+)"', raw)
+    if not intent_m:
+        return None
+    result: dict[str, Any] = {"intent": intent_m.group(1)}
+    for num_key in ("travel_minutes", "repeat_weeks"):
+        m = re.search(rf'"{num_key}"\s*:\s*(\d+(?:\.\d+)?)', raw)
+        if m:
+            result[num_key] = float(m.group(1))
+    for str_key in ("repeat_until", "shared_location"):
+        m = re.search(rf'"{str_key}"\s*:\s*"([^"]+)"', raw)
+        if m:
+            result[str_key] = m.group(1)
+    ev_pos = raw.find('"events"')
+    arr_start = raw.find("[", ev_pos)
+    if arr_start != -1:
+        objs: list[dict[str, Any]] = []
+        depth = 0
+        obj_start = -1
+        in_str = False
+        esc = False
+        for i in range(arr_start + 1, len(raw)):
+            ch = raw[i]
+            if esc:
+                esc = False
+                continue
+            if ch == "\\" and in_str:
+                esc = True
+                continue
+            if ch == '"':
+                in_str = not in_str
+                continue
+            if in_str:
+                continue
+            if ch == "{":
+                if depth == 0:
+                    obj_start = i
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0 and obj_start != -1:
+                    try:
+                        parsed_obj = json.loads(raw[obj_start : i + 1])
+                        if isinstance(parsed_obj, dict):
+                            objs.append(parsed_obj)
+                    except json.JSONDecodeError:
+                        pass
+                    obj_start = -1
+        result["events"] = objs
+    return result
+
+
 def parse_nlu_decision_json(raw: str) -> NluTurnDecision | None:
-    """Parse and clamp raw LLM JSON into NluTurnDecision; handles LoRA array output gracefully."""
+    """Parse and clamp raw LLM JSON into NluTurnDecision; handles LoRA array output and truncated JSON safely."""
     snippet = _extract_json_block(raw)
     if not snippet:
         return None
     try:
         payload = json.loads(snippet)
     except json.JSONDecodeError:
-        return None
+        payload = _salvage_truncated_decision(raw or "")
+        if payload is None:
+            return None
 
     # Backward compatibility: if fine-tuned LoRA emits a direct JSON array of events
     if isinstance(payload, list):
@@ -170,6 +229,9 @@ def parse_nlu_decision_json(raw: str) -> NluTurnDecision | None:
     repeat_until = payload.get("repeat_until")
     clean_until = str(repeat_until).strip() if repeat_until and str(repeat_until).strip().lower() != "null" else None
 
+    raw_reply = payload.get("reply_vi")
+    clean_reply_vi = str(raw_reply).strip() if raw_reply and str(raw_reply).strip().lower() != "null" else None
+
     try:
         return NluTurnDecision(
             intent=raw_intent,  # type: ignore[arg-type]
@@ -181,6 +243,7 @@ def parse_nlu_decision_json(raw: str) -> NluTurnDecision | None:
             events=clean_events,
             missing_fields=clean_missing,  # type: ignore[arg-type]
             is_advisory=bool(payload.get("is_advisory", False)),
+            reply_vi=clean_reply_vi,
         )
     except ValidationError:
         return None
@@ -223,29 +286,28 @@ def understand_turn_with_llm(
     tomorrow_str = (today + timedelta(days=1)).isoformat()
     system_prompt = (
         "Bạn là bộ hiểu ngữ nghĩa tiếng Việt (NLU) của TimeManager AI. "
-        "Chỉ trả về DUY NHẤT 1 JSON object hợp lệ, không markdown, không giải thích.\n"
-        "Schema JSON:\n"
-        '{"intent":"add_or_update|repeat_existing|supply_travel|confirm_save|reject_proposal|delete_events|clear_all|qa|out_of_scope",'
+        "Chỉ trả về DUY NHẤT 1 JSON object hợp lệ trên 1 dòng (minified, không markdown, không giải thích).\n"
+        'Schema: {"intent":"add_or_update|repeat_existing|supply_travel|confirm_save|reject_proposal|delete_events|clear_all|qa|out_of_scope",'
         '"travel_minutes":null,"repeat_weeks":null,"repeat_until":null,"shared_location":null,'
-        '"delete_event_ids":[],"events":[],"missing_fields":[],"is_advisory":false}\n'
-        "Quy tắc chọn intent theo Ý NGHĨA thực sự (không khớp từ khóa máy móc):\n"
-        "- repeat_existing: người dùng muốn giữ/lặp/áp dụng/bổ sung LỊCH ĐANG CÓ trên màn hình sang nhiều tuần tới hoặc tới mốc ngày nào đó (điền repeat_weeks hoặc repeat_until YYYY-MM-DD).\n"
-        "- supply_travel: người dùng đang báo thời gian di chuyển giữa hai địa điểm (điền travel_minutes là số phút, vd nửa tiếng=30, 10p=10).\n"
-        "- confirm_save: người dùng đồng ý lưu lịch đề xuất hiện có (chỉ khi có lịch đề xuất và không yêu cầu sửa/lặp thêm).\n"
-        "- reject_proposal: người dùng không muốn lưu hoặc muốn hủy/xóa riêng bảng lịch đề xuất tạm thời.\n"
-        "- delete_events: người dùng muốn xóa 1 hoặc vài buổi cụ thể trong danh sách lịch hiện có (điền đúng event_id vào delete_event_ids).\n"
-        "- clear_all: người dùng muốn xóa sạch toàn bộ lịch đã lưu và đề xuất.\n"
-        "- add_or_update: người dùng đang nhập lịch mới HOẶC đang bổ sung thông tin (giờ/ngày/địa điểm) cho bản nháp đang dở. "
-        "Khi có bản nháp từ lượt trước, LUÔN gộp đầy đủ bản nháp + tin nhắn mới nhất để điền TẤT CẢ sự kiện vào mảng events (mỗi phần tử gồm: title, type ['study'|'work'|'personal'], days [2..7, CN=8], date [null nếu nêu theo thứ như Thứ 2/3/6, CHỈ điền 'YYYY-MM-DD' khi nêu ngày cụ thể như hôm nay/ngày mai/05/01/tuần sau — tra trực tiếp Bảng lịch bên dưới], start 'HH:MM', end 'HH:MM', diff 1-5, loc, fixed). "
-        "Đổi giờ 12h sang 24h phải GIỮ ĐÚNG PHÚT LẺ (vd: 'chiều 12h30-4h30' -> start='12:30', end='16:30'; '7h30' -> '07:30'; '5h chiều' -> '17:00'). "
-        "Nếu người dùng nói tất cả/cùng tòa nhà/cùng cơ sở thì điền shared_location và gắn đúng tên đó vào mọi buổi tương ứng (viết thống nhất 1 chính tả duy nhất); nếu nêu nhiều địa điểm khác nhau cho từng môn thì để shared_location=null và gắn loc riêng từng buổi. "
-        "Chấp nhận mọi tên địa điểm ngắn mà sinh viên cung cấp (vd: 'Hutech', 'Thủ Đức', 'E1', 'quán cafe', 'ở nhà') — KHÔNG đòi hỏi số phòng hay địa chỉ chi tiết. "
-        "TUYỆT ĐỐI KHÔNG tự bịa ngày/giờ/địa điểm nếu sinh viên chưa nêu: liệt kê mục thực sự thiếu vào missing_fields ('day','time','location'). "
-        "Nếu có yêu cầu lặp nhiều tuần kèm lúc nhập lịch (vd 3 tuần liên tiếp, hàng tuần tới đầu tháng 2) thì điền repeat_weeks hoặc repeat_until. "
-        "Đặt is_advisory=true nếu người dùng đang hỏi xin lời khuyên (vd có nên làm ca tối không, lịch này ổn không).\n"
-        "- Nếu sinh viên đã nêu thời gian di chuyển ở tin nhắn này HOẶC ở lịch sử chat trước đó, LUÔN điền số phút vào travel_minutes.\n"
-        "- qa: chào hỏi hoặc hỏi tư vấn chung về lịch hiện có (không yêu cầu thêm/sửa/xóa/lặp lịch).\n"
-        "- out_of_scope: hỏi ngoài phạm vi xếp lịch học/ca làm (thời tiết, chỉ đường xe buýt, viết code, y khoa, nấu ăn, kể chuyện cười)."
+        '"delete_event_ids":[],"events":[],"missing_fields":[],"is_advisory":false,"reply_vi":null}\n'
+        "Quy tắc chọn intent theo Ý NGHĨA:\n"
+        "- repeat_existing: giữ/lặp/bổ sung LỊCH ĐANG CÓ sang nhiều tuần tới (điền repeat_weeks hoặc repeat_until YYYY-MM-DD).\n"
+        "- supply_travel: báo thời gian di chuyển giữa 2 địa điểm (điền travel_minutes, vd nửa tiếng=30).\n"
+        "- confirm_save: đồng ý lưu lịch đề xuất hiện có (chỉ khi đang có lịch đề xuất).\n"
+        "- reject_proposal: hủy/xóa riêng bảng lịch đề xuất tạm thời.\n"
+        "- delete_events: xóa buổi cụ thể trong lịch hiện có (điền đúng event_id vào delete_event_ids).\n"
+        "- clear_all: xóa toàn bộ lịch đã lưu và đề xuất.\n"
+        "- out_of_scope: ngoài phạm vi xếp lịch học/ca làm (nấu ăn, thời tiết, xe buýt, viết code, y khoa). Điền luôn reply_vi từ chối lịch sự bằng tiếng Việt (xưng 'mình'-'bạn', không emoji/markdown).\n"
+        "- qa: chào hỏi hoặc hỏi tư vấn chung về lịch hiện có.\n"
+        "- add_or_update: nhập lịch mới HOẶC bổ sung cho bản nháp đang dở (gộp bản nháp + tin nhắn mới). "
+        "Mỗi phần tử trong events gồm (bỏ các khóa null): title, type ('study'|'work'|'personal'), "
+        "days (mảng nhãn thứ tiếng Việt nguyên văn: 'Thứ 2','Thứ 3','Thứ 4','Thứ 5','Thứ 6','Thứ 7','Chủ nhật'), "
+        "date (CHỈ điền 'YYYY-MM-DD' cho sự kiện 1 lần theo ngày cụ thể như về quê 16/01, hội thảo 21/01 — tra trực tiếp Bảng lịch), "
+        "weekly (true nếu lặp hàng tuần, false nếu chỉ 1 lần), start ('HH:MM'), end ('HH:MM'), loc, fixed.\n"
+        "QUY ƯỚC THỨ TIẾNG VIỆT (KHÔNG nhầm tiếng Trung 星期): Thứ 2=Mon, Thứ 3=Tue, Thứ 4=Wed, Thứ 5=Thu, Thứ 6=Fri, Thứ 7=Sat, Chủ nhật=Sun ('thư 2' là 'Thứ 2').\n"
+        "Đổi giờ 12h->24h giữ nguyên phút lẻ (chiều 12h30-4h30 -> 12:30-16:30). Nếu nói cùng tòa nhà/tất cả ở đâu thì điền shared_location (chấp nhận tên ngắn như Hutech, Thủ Đức, E1). "
+        "Nếu sinh viên nêu thời gian di chuyển ở tin nhắn này hoặc lịch sử chat, LUÔN điền travel_minutes.\n"
+        "Nếu sinh viên mô tả mông lung hoặc thiếu thứ/ngày, giờ bắt đầu-kết thúc hoặc địa điểm cụ thể (vd 'vài buổi đầu tuần', 'chiều rảnh', 'giữa tháng về quê'), TUYỆT ĐỐI KHÔNG tự bịa giờ/ngày: đặt events=[], điền các mục thiếu vào missing_fields ('day','time','location'), VÀ viết luôn câu hỏi lại tự nhiên ngắn gọn 2-3 câu vào reply_vi (xưng 'mình'-'bạn', hỏi đủ các mục thiếu, không bịa địa điểm/giờ, không hỏi lưu lịch)."
     )
 
     draft_block = f"Bản nháp đang chờ bổ sung từ lượt trước: {pending_draft_text}\n" if pending_draft_text.strip() else ""
@@ -254,10 +316,10 @@ def understand_turn_with_llm(
         f"đang có lịch đề xuất chờ lưu={'CÓ' if has_proposed else 'KHÔNG'}."
     )
     this_week_map = ", ".join(
-        f"{_WEEKDAY_VI[i]}={(monday + timedelta(days=i)).isoformat()}" for i in range(7)
+        f"{_WEEKDAY_VI[i]} ({_WEEKDAY_EN[i]})={(monday + timedelta(days=i)).isoformat()}" for i in range(7)
     )
     next_week_map = ", ".join(
-        f"{_WEEKDAY_VI[i]}={(monday + timedelta(days=7 + i)).isoformat()}" for i in range(7)
+        f"{_WEEKDAY_VI[i]} ({_WEEKDAY_EN[i]})={(monday + timedelta(days=7 + i)).isoformat()}" for i in range(7)
     )
     user_prompt = (
         f"Hôm nay là {weekday_vi} {today.isoformat()}, ngày mai {tomorrow_str}.\n"
@@ -273,7 +335,7 @@ def understand_turn_with_llm(
             system_prompt,
             user_prompt,
             history=history,
-            max_new_tokens=384,
+            max_new_tokens=650,
         )
     except Exception:
         return None
@@ -303,6 +365,22 @@ def understand_caption_with_llm(
         return CaptionDecision.model_validate(payload)
     except Exception:
         return None
+
+
+def split_weekly_and_one_off_raw(
+    raw_items: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Partition LLM event dicts into weekly-recurring vs one-off dated occurrences."""
+    weekly_raw: list[dict[str, Any]] = []
+    one_off_raw: list[dict[str, Any]] = []
+    for item in raw_items:
+        w_flag = item.get("weekly")
+        has_exact_date = isinstance(item.get("date"), str) and bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", item["date"].strip()))
+        if w_flag is False or (has_exact_date and w_flag is not True):
+            one_off_raw.append(item)
+        else:
+            weekly_raw.append(item)
+    return weekly_raw, one_off_raw
 
 
 def materialize_nlu_events(

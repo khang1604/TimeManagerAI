@@ -413,17 +413,25 @@ def build_schedule_nlg_spec(
             )
     elif solver_result is not None and solver_result.status in ("OPTIMAL", "FEASIBLE") and solver_result.selected_shift_ids:
         chosen_by_id = {ev.event_id: ev for ev in proposed_events}
-        shift_descs: list[str] = []
+        grouped_shifts: dict[tuple[str, int, str, str], list[ScheduleEvent]] = {}
+        fallback_sids: list[str] = []
         for sid in solver_result.selected_shift_ids:
             if sid in chosen_by_id:
                 ev = chosen_by_id[sid]
-                s_hm = ev.start_at.strftime("%H:%M")
-                e_hm = ev.end_at.strftime("%H:%M")
-                shift_descs.append(f"{ev.title} ({ev.start_at.strftime('%d/%m')} từ {s_hm} đến {e_hm})")
-                required_all.append(s_hm)
+                s_hm, e_hm = ev.start_at.strftime("%H:%M"), ev.end_at.strftime("%H:%M")
+                grouped_shifts.setdefault((ev.title.strip(), ev.start_at.weekday(), s_hm, e_hm), []).append(ev)
+                if s_hm not in required_all:
+                    required_all.append(s_hm)
             else:
-                shift_descs.append(sid)
-        facts.append("Đề xuất điều chỉnh khung giờ tối ưu: " + ", ".join(shift_descs) + ".")
+                fallback_sids.append(sid)
+        shift_descs: list[str] = []
+        for (title, dow, s_hm, e_hm), items in grouped_shifts.items():
+            if len(items) > 1:
+                shift_descs.append(f"{title} ({len(items)} buổi {_WEEKDAY_VI[dow]} sang {s_hm}–{e_hm})")
+            else:
+                shift_descs.append(f"{title} ({items[0].start_at.strftime('%d/%m')} từ {s_hm} đến {e_hm})")
+        shift_descs.extend(fallback_sids)
+        facts.append("Đề xuất điều chỉnh khung giờ tối ưu: " + ", ".join(shift_descs[:6]) + ".")
         if sc_list:
             task = (
                 "Nhắc rõ lịch ĐANG LƯU và lịch MỚI vừa nhập đang gặp vấn đề gì (trùng giờ / thiếu nghỉ / thiếu di chuyển), "
