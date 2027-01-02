@@ -23,7 +23,7 @@ class SavedConflictDetail:
 RISK_LABELS_VI = {0: "Thấp", 1: "Trung bình", 2: "Cao"}
 
 _NON_VI_SCRIPT_RE = re.compile(
-    r"[\U0001F300-\U0001FAFF\u2600-\u27BF\u4E00-\u9FFF\u0E00-\u0E7F\u3040-\u30FF\uAC00-\uD7AF]"
+    r"[\U0001F300-\U0001FAFF\u2600-\u27BF\u0400-\u04FF\u4E00-\u9FFF\u0E00-\u0E7F\u3040-\u30FF\uAC00-\uD7AF]"
 )
 _ECHO_USER_LINE_RE = re.compile(r"(?im)^\s*Tin\s+nhắn\s+của\s+(?:bạn|sinh\s+viên)\s*:[^\n]*\n?")
 _ROBOTIC_PREFIX_RE = re.compile(
@@ -94,6 +94,33 @@ def _anchor_present(text_lower: str, anchor: str) -> bool:
     return any(re.search(pat, text_lower) for pat in variants)
 
 
+def diagnose_grounded_reply(
+    reply: str,
+    *,
+    required_all: tuple[str, ...] = (),
+    required_any: tuple[str, ...] = (),
+    required_groups: tuple[tuple[str, ...], ...] = (),
+    forbidden_substrings: tuple[str, ...] = (),
+) -> list[str]:
+    """Return concrete grounding/hallucination issues found in an LLM draft reply."""
+    issues: list[str] = []
+    if not reply or len(reply.strip()) < 10:
+        return ["câu trả lời quá ngắn hoặc rỗng"]
+    low = reply.lower()
+    hit_bad = [bad for bad in forbidden_substrings if bad and bad.lower() in low]
+    if hit_bad:
+        issues.append(f"chứa nội dung bị cấm/bịa đặt ({', '.join(hit_bad[:3])})")
+    missing_all = [a for a in required_all if not _anchor_present(low, a)]
+    if missing_all:
+        issues.append(f"thiếu dữ liệu bắt buộc ({', '.join(missing_all[:3])})")
+    if required_any and not any(_anchor_present(low, a) for a in required_any):
+        issues.append(f"chưa đề cập nội dung chính ({'/'.join(required_any[:3])})")
+    for group in required_groups:
+        if group and not any(_anchor_present(low, a) for a in group):
+            issues.append(f"thiếu thông tin cần hỏi ({'/'.join(group[:2])})")
+    return issues
+
+
 def verify_grounded_reply(
     reply: str,
     *,
@@ -103,19 +130,41 @@ def verify_grounded_reply(
     forbidden_substrings: tuple[str, ...] = (),
 ) -> bool:
     """Check that LLM output is clean, non-empty, faithful to required facts, and free of forbidden claims."""
-    if not reply or len(reply.strip()) < 10:
-        return False
-    low = reply.lower()
-    if any(bad.lower() in low for bad in forbidden_substrings if bad):
-        return False
-    if required_all and not all(_anchor_present(low, anchor) for anchor in required_all):
-        return False
-    if required_any and not any(_anchor_present(low, anchor) for anchor in required_any):
-        return False
-    for group in required_groups:
-        if group and not any(_anchor_present(low, anchor) for anchor in group):
-            return False
-    return True
+    return not diagnose_grounded_reply(
+        reply,
+        required_all=required_all,
+        required_any=required_any,
+        required_groups=required_groups,
+        forbidden_substrings=forbidden_substrings,
+    )
+
+
+def _call_llm_text(
+    nlg_backend: Any,
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    history: list[dict[str, str]] | None,
+    max_new_tokens: int,
+    temperature: float | None = None,
+    use_adapter: bool = True,
+) -> str:
+    """Invoke backend.generate_text with graceful kwargs compatibility for mocks and QwenTextBackend."""
+    kwargs: dict[str, Any] = {"history": history, "max_new_tokens": max_new_tokens}
+    if temperature is not None:
+        kwargs["temperature"] = temperature
+    if not use_adapter:
+        kwargs["use_adapter"] = False
+    try:
+        return str(nlg_backend.generate_text(system_prompt, user_prompt, **kwargs) or "")
+    except TypeError:
+        try:
+            return str(nlg_backend.generate_text(system_prompt, user_prompt, history=history, max_new_tokens=max_new_tokens) or "")
+        except TypeError:
+            try:
+                return str(nlg_backend.generate_text(system_prompt, user_prompt, history=history) or "")
+            except TypeError:
+                return str(nlg_backend.generate_text(system_prompt, user_prompt) or "")
 
 
 def render_grounded_reply(
@@ -124,7 +173,6 @@ def render_grounded_reply(
     task_instruction: str,
     facts: list[str],
     user_message: str,
-    fallback_text: str,
     history: list[dict[str, str]] | None = None,
     required_all: tuple[str, ...] = (),
     required_any: tuple[str, ...] = (),
@@ -132,9 +180,9 @@ def render_grounded_reply(
     forbidden_substrings: tuple[str, ...] = (),
     max_new_tokens: int = 220,
 ) -> str:
-    """Generate a natural Vietnamese reply grounded in deterministic facts; fall back only on error or drift."""
+    """Generate a 100% AI-authored Vietnamese reply with 1-step AI self-correction (zero hardcoded templates)."""
     if nlg_backend is None or not hasattr(nlg_backend, "generate_text"):
-        return fallback_text
+        return ""
 
     facts_block = "\n".join(f"- {fact}" for fact in facts if fact)
     system_prompt = (
@@ -144,31 +192,52 @@ def render_grounded_reply(
     )
     prompt_user = user_message.strip() or "Hãy tóm tắt kết quả phân tích lịch trình hiện tại giúp mình."
     try:
-        try:
-            raw = nlg_backend.generate_text(
-                system_prompt,
-                prompt_user,
-                history=history,
-                max_new_tokens=max_new_tokens,
-            )
-        except TypeError:
-            try:
-                raw = nlg_backend.generate_text(system_prompt, prompt_user, history=history)
-            except TypeError:
-                raw = nlg_backend.generate_text(system_prompt, prompt_user)
+        raw = _call_llm_text(
+            nlg_backend,
+            system_prompt,
+            prompt_user,
+            history=history,
+            max_new_tokens=max_new_tokens,
+        )
     except Exception:
-        return fallback_text
+        return "Mô hình AI hiện chưa phản hồi, bạn vui lòng thử lại."
 
-    cleaned = clean_nlg_reply(str(raw or ""))
-    if verify_grounded_reply(
+    cleaned = clean_nlg_reply(raw)
+    issues = diagnose_grounded_reply(
         cleaned,
         required_all=required_all,
         required_any=required_any,
         required_groups=required_groups,
         forbidden_substrings=forbidden_substrings,
-    ):
+    )
+    if _NON_VI_SCRIPT_RE.search(raw or ""):
+        issues.append("chứa ký tự ngoại lai không phải tiếng Việt")
+    if not issues:
         return cleaned
-    return fallback_text
+
+    # Pure AI self-correction retry (no automated template replacement)
+    correction_sys = (
+        f"{system_prompt}\n"
+        f"CẢNH BÁO TỰ SỬA: Bản nháp trước bị lỗi ({'; '.join(issues)}). "
+        "Hãy viết lại hoàn toàn câu trả lời bằng tiếng Việt tự nhiên trong 2-3 câu, "
+        "khắc phục triệt để các lỗi trên và bám sát 100% dữ liệu sự thật."
+    )
+    try:
+        retry_raw = _call_llm_text(
+            nlg_backend,
+            correction_sys,
+            prompt_user,
+            history=None,
+            max_new_tokens=max_new_tokens,
+            temperature=0.15,
+            use_adapter=False,
+        )
+        retry_cleaned = clean_nlg_reply(retry_raw)
+        if retry_cleaned:
+            return retry_cleaned
+    except Exception:
+        pass
+    return cleaned or "Mô hình AI hiện chưa phản hồi, bạn vui lòng thử lại."
 
 
 _WEEKDAY_VI = ("Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật")

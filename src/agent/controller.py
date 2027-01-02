@@ -479,110 +479,8 @@ class TimeManagerController:
         saved_conflicts: list[SavedConflictDetail] | None = None,
     ) -> str:
         pair = _extract_missing_travel_pair(violations) if awaiting_travel else None
-        sc_list = list(saved_conflicts or [])
-        lines: list[str] = []
-        if recurrence_note and not awaiting_travel and not has_unresolved_conflict:
-            lines.append(recurrence_note)
-        if sc_list:
-            for sc in sc_list[:2]:
-                sv, nw = sc.saved_event, sc.new_event
-                sv_txt = f"'{sv.title}' ({sv.start_at.strftime('%d/%m %H:%M')}–{sv.end_at.strftime('%H:%M')})"
-                nw_txt = f"'{nw.title}' ({nw.start_at.strftime('%d/%m %H:%M')}–{nw.end_at.strftime('%H:%M')})"
-                lines.append(f"Lịch mới {nw_txt} đang có vấn đề với lịch đang lưu {sv_txt}: {sc.issue_vi}.")
-                if sc.suggested_slots_vi and sc.issue_kind in ("fixed_overlap", "duplicate"):
-                    lines.append(
-                        f"Đề xuất: bạn có thể chuyển '{nw.title}' sang khung giờ trống {', '.join(sc.suggested_slots_vi)}, "
-                        f"hoặc xóa lịch đang lưu '{sv.title}' nếu muốn thay thế."
-                    )
-        if "TimetableCheckRequired" in predicates:
-            lines.append(
-                "Phát hiện hai buổi học cố định bị trùng giờ nhau nên hệ thống không thể tự đổi lịch. "
-                "Bạn vui lòng kiểm tra lại thời khóa biểu và sửa lại đúng ngày hoặc khung giờ."
-            )
-        elif awaiting_travel:
-            if pair is not None:
-                lines.append(
-                    f"Từ '{pair[0]}' sang '{pair[1]}' bạn đi mất khoảng bao nhiêu phút? "
-                    "Bạn chỉ cần nhắn số phút (ví dụ '25 phút' hoặc '25') để mình kiểm tra di chuyển và đề xuất lịch chính xác nhé."
-                )
-            else:
-                lines.append(
-                    "Bạn đi chuyển giữa hai địa điểm này mất khoảng bao nhiêu phút? "
-                    "Bạn chỉ cần nhắn số phút (ví dụ '25 phút' hoặc '25') để mình kiểm tra và đề xuất lịch chính xác nhé."
-                )
-        elif "MissingLocationClarification" in predicates:
-            lines.append("Một số hoạt động chưa có địa điểm cụ thể.")
-
-        if not awaiting_travel:
-            if violations:
-                shown: list[RuleViolation] = []
-                seen_msgs: set[str] = set()
-                for v in violations:
-                    if (
-                        v.conclusion
-                        not in (
-                            "RequireRescheduling",
-                            "MissingTravelTimeClarification",
-                            "MissingLocationClarification",
-                            "TimetableCheckRequired",
-                        )
-                        and v.message not in seen_msgs
-                    ):
-                        seen_msgs.add(v.message)
-                        shown.append(v)
-                if shown:
-                    lines.append("Mình phát hiện vài điểm cần lưu ý trong lịch của bạn:")
-                    for v in shown[:4]:
-                        lines.append(f"- {v.message}")
-            elif not has_unresolved_conflict:
-                lines.append("Lịch của bạn hiện khá ổn, không bị trùng giờ hay thiếu thời gian nghỉ.")
-
-            if has_unresolved_conflict:
-                if "TimetableCheckRequired" not in predicates:
-                    lines.append(
-                        "Hiện chưa thể xếp lịch đề xuất hợp lệ mà không bị trùng giờ. "
-                        "Bạn vui lòng kiểm tra lại thời khóa biểu hoặc chọn khung giờ khác."
-                    )
-            elif solver_result is not None:
-                if solver_result.status in ("OPTIMAL", "FEASIBLE") and solver_result.selected_shift_ids:
-                    chosen_by_id = {ev.event_id: ev for ev in proposed_events}
-                    shift_text = ", ".join(
-                        f"{chosen_by_id[sid].title} ({chosen_by_id[sid].start_at.strftime('%d/%m %H:%M')}–{chosen_by_id[sid].end_at.strftime('%H:%M')})"
-                        if sid in chosen_by_id
-                        else sid
-                        for sid in solver_result.selected_shift_ids
-                    )
-                    lines.append(
-                        f"Gợi ý: bạn nên điều chỉnh sang khung giờ {shift_text} để đủ thời gian di chuyển và nghỉ ngơi."
-                    )
-                else:
-                    lines.append("Hiện chưa có khung giờ thay thế phù hợp mà không bị trùng với lịch khác của bạn.")
-
-            if overload_before is not None:
-                b_lbl = RISK_LABELS[overload_before.risk_level]
-                if overload_before.risk_level >= 1:
-                    top_names = [
-                        FEATURE_LABELS_VI.get(f.feature, f.feature)
-                        for f in overload_before.top_shap_factors[:2]
-                    ]
-                    reason = f" (ảnh hưởng chính: {', '.join(top_names)})" if top_names else ""
-                else:
-                    reason = ""
-                lines.append(f"Mức độ áp lực lịch trình hiện tại: {b_lbl}{reason}.")
-            if (
-                overload_after is not None
-                and overload_before is not None
-                and overload_after.risk_level != overload_before.risk_level
-            ):
-                a_lbl = RISK_LABELS[overload_after.risk_level]
-                lines.append(f"Sau khi điều chỉnh theo gợi ý, mức độ áp lực giảm còn: {a_lbl}.")
-
-            if not has_unresolved_conflict:
-                lines.append("Bạn có muốn lưu lịch này không?")
-
-        fallback_text = "\n".join(lines)
         if self.nlg_backend is None or not hasattr(self.nlg_backend, "generate_text"):
-            return fallback_text
+            return ""
 
         task_instruction, facts, req_all, req_any, forbidden = build_schedule_nlg_spec(
             events=events,
@@ -598,14 +496,13 @@ class TimeManagerController:
             awaiting_travel=awaiting_travel,
             recurrence_note=recurrence_note,
             is_advisory=is_advisory,
-            saved_conflicts=sc_list,
+            saved_conflicts=list(saved_conflicts or []),
         )
         return render_grounded_reply(
             self.nlg_backend,
             task_instruction=task_instruction,
             facts=facts,
             user_message=user_message,
-            fallback_text=fallback_text,
             history=None,
             required_all=req_all,
             required_any=req_any,

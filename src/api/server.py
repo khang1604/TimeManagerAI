@@ -1,8 +1,9 @@
-"""FastAPI server for Colab T4 / local deployment consumed by Vercel Web Chat UI.
+"""FastAPI server for Colab T4 deployment consumed by Vercel Web Chat UI.
 
-Architecture: AI-first Semantic NLU (Qwen3-4B in ``semantic_nlu.py``) handles all
-Vietnamese intent classification and slot extraction; deterministic code handles
-AppSec boundaries, CSV parsing, calendar expansion, Layers 2–4, and CPU test fallback.
+Pure AI-first Hybrid Architecture:
+- Layer 1 (Perception): Qwen3-4B Semantic NLU (``semantic_nlu.py``) + EasyOCR (``vision_parser.py``).
+- Layers 2–4 (Deterministic & ML): Conflict Graph, 9 Forward-Chaining Rules, OR-Tools CP-SAT, XGBoost + SHAP.
+- NLG: Grounded Vietnamese phrasing via Qwen3-4B with hallucination verification (``nlg.py``).
 """
 
 from __future__ import annotations
@@ -25,12 +26,6 @@ from pydantic import BaseModel
 
 from src.agent.controller import TimeManagerController
 from src.agent.nlg import GLOBAL_FORBIDDEN_HALLUCINATIONS, clean_nlg_reply, render_grounded_reply
-from src.api.offline_router import (
-    extract_shared_location_hint as _extract_shared_location_hint,
-    is_advisory_offline,
-    recover_travel_from_history_offline,
-    route_offline_turn,
-)
 from src.database.repository import ScheduleRepository
 from src.perception.schemas import ScheduleEvent, WorkShiftCandidate
 from src.perception.semantic_nlu import (
@@ -43,8 +38,6 @@ from src.perception.text_parser import (
     RecurrenceSpec,
     current_week_monday,
     expand_weekly_recurrence,
-    extract_recurrence_spec,
-    extract_user_travel_minutes,
     parse_schedule_text,
 )
 from src.perception.vision_parser import OcrQwenAdapter
@@ -84,7 +77,7 @@ async def _lifespan(app_instance: FastAPI) -> Any:
     yield
 
 
-app = FastAPI(title="TimeManager AI API", version="0.3.0", lifespan=_lifespan)
+app = FastAPI(title="TimeManager AI API", version="1.0.0", lifespan=_lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -244,7 +237,7 @@ def _serialize_response(
 @app.get("/health")
 def health() -> dict[str, Any]:
     """Health check endpoint."""
-    return {"status": "ok", "gpu_default": os.getenv("TIMEMANAGER_USE_GPU", "1") == "1"}
+    return {"status": "ok", "gpu_default": True}
 
 
 def _clean_chat_reply(text: str) -> str:
@@ -291,21 +284,15 @@ def _propagate_and_normalize_locations(
     overwrite_all: bool,
     source_text: str,
 ) -> list[ScheduleEvent]:
-    """Fill missing locations from AI/fallback shared_loc and snap character typos to one canonical spelling."""
+    """Fill missing locations from AI shared_location and snap character typos to one canonical spelling."""
     if not events:
         return events
-    fill_loc = shared_loc
-    if not fill_loc and any(not ev.location_id for ev in events):
-        inferred_loc, _ = _extract_shared_location_hint(source_text, has_pending_draft=False)
-        existing_locs = [ev.location_id.strip() for ev in events if ev.location_id and ev.location_id.strip()]
-        if inferred_loc and existing_locs:
-            fill_loc = existing_locs[0]
     updated = (
         [
-            ev.model_copy(update={"location_id": fill_loc}) if (overwrite_all or not ev.location_id) else ev
+            ev.model_copy(update={"location_id": shared_loc}) if (overwrite_all or not ev.location_id) else ev
             for ev in events
         ]
-        if fill_loc
+        if shared_loc
         else list(events)
     )
     canon_pool: list[tuple[str, str]] = []
@@ -339,7 +326,6 @@ def _build_clear_all_response(raw: str, student_id: str, backend: Any) -> dict[s
         task_instruction="Xác nhận ngắn gọn trong 1-2 câu tự nhiên rằng toàn bộ lịch đề xuất và lịch đã lưu đã được xóa sạch, mời sinh viên nhập lịch mới khi cần.",
         facts=["Hành động đã thực thi: đã xóa toàn bộ lịch đề xuất và lịch đã lưu."],
         user_message=raw,
-        fallback_text="Mình đã xóa toàn bộ lịch đề xuất và lịch đã lưu rồi. Bạn cứ nhập lịch mới bất cứ lúc nào nhé.",
         history=None,
         required_any=("xóa", "dọn", "trống", "hủy"),
         forbidden_substrings=GLOBAL_FORBIDDEN_HALLUCINATIONS,
@@ -365,7 +351,6 @@ def _build_clear_proposal_response(raw: str, student_id: str, backend: Any) -> d
         task_instruction="Xác nhận ngắn gọn trong 1-2 câu tự nhiên rằng lịch đề xuất tạm thời đã được hủy bỏ, mời sinh viên nhập lịch mới hoặc điều chỉnh.",
         facts=["Hành động đã thực thi: đã hủy và xóa toàn bộ lịch đề xuất tạm thời; lịch đã lưu trước đó vẫn giữ nguyên."],
         user_message=raw,
-        fallback_text="Mình đã hủy và xóa sạch lịch đề xuất hiện tại rồi. Bạn cứ nhắn lại lịch mới hoặc điều chỉnh nhé.",
         history=None,
         required_any=("hủy", "xóa", "bỏ", "dọn"),
         forbidden_substrings=GLOBAL_FORBIDDEN_HALLUCINATIONS,
@@ -394,7 +379,6 @@ def _build_missing_fields_reply(
     *,
     backend: Any = None,
     user_message: str = "",
-    history: list[dict[str, str]] | None = None,
 ) -> str:
     """Ask naturally for only the missing required fields via LLM NLG with deterministic guardrails."""
     known_parts: list[str] = []
@@ -419,7 +403,6 @@ def _build_missing_fields_reply(
         missing_labels.append("địa điểm cụ thể")
         required_groups.append(("địa điểm", "ở đâu", "chỗ nào", "phòng", "cơ sở", "địa chỉ"))
 
-    fallback = f"{known_prefix}Trước khi lên lịch đề xuất, bạn bổ sung giúp mình " + ", ".join(missing_labels) + " nhé."
     return render_grounded_reply(
         backend,
         task_instruction=(
@@ -432,7 +415,6 @@ def _build_missing_fields_reply(
             f"Thông tin còn thiếu BẮT BUỘC phải hỏi trước khi xếp lịch: {', '.join(missing_labels)}.",
         ],
         user_message=user_message or combined_text,
-        fallback_text=fallback,
         history=None,
         required_groups=tuple(required_groups),
         forbidden_substrings=("lưu lịch", "bấm lưu", "đã xếp lịch", "khu đô thị", "khu phố", *GLOBAL_FORBIDDEN_HALLUCINATIONS),
@@ -441,11 +423,6 @@ def _build_missing_fields_reply(
 
 
 def _build_oos_response(raw: str, student_id: str, backend: Any) -> dict[str, Any]:
-    oos_fallback = (
-        "Xin lỗi, nội dung này nằm ngoài phạm vi của TimeManager AI. "
-        "Mình chỉ hỗ trợ xếp lịch học, ca làm việc, kiểm tra xung đột và dự báo quá tải tuần. "
-        "Bạn hãy nhập lịch kèm khung giờ hoặc hỏi về lịch trình của mình nhé."
-    )
     reply = render_grounded_reply(
         backend,
         task_instruction=(
@@ -455,7 +432,6 @@ def _build_oos_response(raw: str, student_id: str, backend: Any) -> dict[str, An
         ),
         facts=["Phạm vi hỗ trợ duy nhất: xếp lịch học, ca làm việc, hoạt động cá nhân, kiểm tra thời gian nghỉ/di chuyển và dự báo quá tải."],
         user_message=raw,
-        fallback_text=oos_fallback,
         history=None,
         required_any=("lịch", "thời khóa biểu", "ca làm", "hỗ trợ", "phạm vi"),
         forbidden_substrings=("```", "def ", "select ", "tuyến số", "paracetamol", "google maps"),
@@ -505,14 +481,6 @@ def _build_qa_response(
             f"Mức độ áp lực dự báo từ XGBoost: {risk_txt}. "
             f"Cảnh báo hiện tại: {ctx_viols}."
         )
-    fallback_chat = (
-        f"Hiện lịch của bạn có {len(context_events)} hoạt động. {grounding_note}"
-        if context_events
-        else (
-            "Chào bạn! Mình là trợ lý TimeManager AI. Bạn cứ nhắn lịch học và ca làm bằng tiếng Việt "
-            "hoặc dán ảnh thời khóa biểu để mình kiểm tra xung đột và dự báo mức quá tải nhé."
-        )
-    )
     asks_risk = any(kw in raw.lower() for kw in ("quá tải", "áp lực", "nặng", "ổn không", "ổn ko"))
     reply = render_grounded_reply(
         backend,
@@ -526,7 +494,6 @@ def _build_qa_response(
             f"Kết quả phân tích thực tế: {grounding_note}",
         ],
         user_message=raw,
-        fallback_text=fallback_chat,
         history=req.history,
         required_all=(risk_txt,) if (asks_risk and risk_txt) else (),
         forbidden_substrings=(*GLOBAL_FORBIDDEN_HALLUCINATIONS, "đã lưu lịch", "đã được lưu", "mình đã lưu"),
@@ -542,7 +509,6 @@ def _build_confirm_save_response(raw: str, req: AnalyzeTextRequest, backend: Any
         task_instruction="Xác nhận ngắn gọn trong 1-2 câu tự nhiên rằng hệ thống đã lưu lịch đề xuất hiện tại cho sinh viên.",
         facts=[f"Hành động đã thực thi: đã lưu {len(proposed_objs)} buổi lịch đề xuất vào cơ sở dữ liệu."],
         user_message=raw,
-        fallback_text=f"Mình đã lưu {len(proposed_objs)} buổi lịch này vào hệ thống cho bạn rồi nhé.",
         history=None,
         required_any=("lưu", "xong", "ghi nhận"),
         forbidden_substrings=GLOBAL_FORBIDDEN_HALLUCINATIONS,
@@ -561,7 +527,12 @@ def _build_confirm_save_response(raw: str, req: AnalyzeTextRequest, backend: Any
     }
 
 
-def _parse_csv_events(raw: str, student_id: str, backend: Any, history: list[dict[str, str]]) -> tuple[list[ScheduleEvent], dict[str, Any] | None]:
+def _parse_csv_events(
+    raw: str,
+    student_id: str,
+    backend: Any,
+    history: list[dict[str, str]],
+) -> tuple[list[ScheduleEvent], dict[str, Any] | None]:
     """Deterministically parse uploaded CSV schedule text."""
     parsed: list[ScheduleEvent] = []
     try:
@@ -581,7 +552,6 @@ def _parse_csv_events(raw: str, student_id: str, backend: Any, history: list[dic
             task_instruction="Thông báo ngắn gọn trong 1-2 câu tự nhiên rằng tệp CSV chưa đúng định dạng cột hoặc mốc thời gian ISO-8601 có múi giờ +07:00, hướng dẫn sinh viên kiểm tra lại.",
             facts=["Lỗi đọc tệp CSV: sai cấu trúc cột hoặc định dạng ngày giờ ISO-8601 (+07:00)."],
             user_message="Mình vừa tải tệp CSV lịch lên nhưng gặp lỗi.",
-            fallback_text="Tệp CSV chưa đúng định dạng cột hoặc mốc thời gian ISO-8601 có múi giờ (+07:00). Bạn kiểm tra lại tệp CSV rồi tải lên lại nhé.",
             history=history,
             required_any=("csv", "định dạng", "múi giờ", "cột"),
             max_new_tokens=110,
@@ -593,7 +563,7 @@ def _parse_csv_events(raw: str, student_id: str, backend: Any, history: list[dic
 def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
     """Analyze Vietnamese schedule text, CSV, or conversational chat with AI-first Semantic NLU."""
     raw = req.text.lstrip("\ufeff").strip()
-    backend = _get_qwen() if req.use_gpu else None
+    backend = _get_qwen()
     today, monday = _resolve_client_dates(req.client_today)
 
     if _is_prompt_injection(raw):
@@ -625,173 +595,142 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
         if csv_err is not None:
             return csv_err
     else:
-        semantic_decision = (
-            understand_turn_with_llm(
-                backend,
-                user_message=raw,
-                current_events=working_pool,
-                pending_draft_text=req.pending_draft_text,
-                awaiting_travel=req.awaiting_travel,
-                has_proposed=bool(req.pending_proposed_events),
-                today=today,
-                monday=monday,
-                history=req.history,
-            )
-            if backend is not None
-            else None
+        semantic_decision = understand_turn_with_llm(
+            backend,
+            user_message=raw,
+            current_events=working_pool,
+            pending_draft_text=req.pending_draft_text,
+            awaiting_travel=req.awaiting_travel,
+            has_proposed=bool(req.pending_proposed_events),
+            today=today,
+            monday=monday,
+            history=req.history,
         )
+        if semantic_decision is None:
+            return _build_qa_response(raw, req, _build_user_travel_lookup(effective_travel), backend)
 
-        if semantic_decision is not None:
-            if semantic_decision.travel_minutes is not None:
-                effective_travel = semantic_decision.travel_minutes
-            travel_lookup = _build_user_travel_lookup(effective_travel)
-            intent = semantic_decision.intent
+        if semantic_decision.travel_minutes is not None:
+            effective_travel = semantic_decision.travel_minutes
+        travel_lookup = _build_user_travel_lookup(effective_travel)
+        intent = semantic_decision.intent
 
-            if intent == "out_of_scope":
-                return _build_oos_response(raw, req.student_id, backend)
-            if intent == "clear_all":
-                return _build_clear_all_response(raw, req.student_id, backend)
-            if intent == "reject_proposal":
-                return _build_clear_proposal_response(raw, req.student_id, backend)
-            if intent == "confirm_save" and req.pending_proposed_events and not req.awaiting_travel:
-                return _build_confirm_save_response(raw, req, backend)
-            if intent == "delete_events":
-                del_ids = set(semantic_decision.delete_event_ids)
-                removed = [ev for ev in working_pool if ev.event_id in del_ids]
-                kept = [ev for ev in working_pool if ev.event_id not in del_ids]
-                if not removed:
-                    return _build_qa_response(raw, req, travel_lookup, backend)
-                removed_desc = ", ".join(f"{e.title} ({e.start_at.strftime('%d/%m %H:%M')})" for e in removed[:4])
-                reply = render_grounded_reply(
-                    backend,
-                    task_instruction="Xác nhận ngắn gọn trong 1-2 câu tự nhiên về các buổi lịch vừa xóa theo đúng dữ liệu sự thật.",
-                    facts=[f"Đã xóa {len(removed)} buổi lịch: {removed_desc}.", f"Số buổi còn lại trên lịch: {len(kept)}."],
-                    user_message=raw,
-                    fallback_text=f"Mình đã xóa {len(removed)} buổi lịch: {removed_desc}.",
-                    history=None,
-                    required_any=("xóa", "gỡ", "bỏ", "hủy"),
-                    forbidden_substrings=GLOBAL_FORBIDDEN_HALLUCINATIONS,
-                    max_new_tokens=100,
-                )
-                return {
-                    "is_chat": False,
-                    "action": "delete_events",
-                    "student_id": req.student_id,
-                    "before_events": [e.model_dump(mode="json") for e in kept],
-                    "proposed_events": [e.model_dump(mode="json") for e in kept],
-                    "deleted_event_ids": [e.event_id for e in removed],
-                    "violations": [],
-                    "pending_draft_text": "",
-                    "awaiting_travel": False,
-                    "explanation_vi": reply,
-                }
-            if intent == "qa" or (intent == "confirm_save" and not req.pending_proposed_events):
+        if intent == "out_of_scope":
+            return _build_oos_response(raw, req.student_id, backend)
+        if intent == "clear_all":
+            return _build_clear_all_response(raw, req.student_id, backend)
+        if intent == "reject_proposal":
+            return _build_clear_proposal_response(raw, req.student_id, backend)
+        if intent == "confirm_save" and req.pending_proposed_events and not req.awaiting_travel:
+            return _build_confirm_save_response(raw, req, backend)
+        if intent == "delete_events":
+            del_ids = set(semantic_decision.delete_event_ids)
+            removed = [ev for ev in working_pool if ev.event_id in del_ids]
+            kept = [ev for ev in working_pool if ev.event_id not in del_ids]
+            if not removed:
                 return _build_qa_response(raw, req, travel_lookup, backend)
-
-            if intent == "supply_travel" and working_pool and effective_travel is not None:
-                is_travel_followup = True
-            elif intent == "repeat_existing" and working_pool:
-                is_recurrence_followup = True
-                anchor_raw = req.pending_proposed_events or req.pending_before_events or req.saved_events
-                anchor_objs = _validate_event_list(list(anchor_raw))
-                sem_rec = semantic_decision.to_recurrence_spec(today)
-                expanded_all = expand_weekly_recurrence(anchor_objs, sem_rec, reference_date=today, keep_anchor_events=True)
-                anchor_keys = {(e.title.strip().lower(), e.start_at, e.end_at) for e in anchor_objs}
-                parsed = [ev for ev in expanded_all if (ev.title.strip().lower(), ev.start_at, ev.end_at) not in anchor_keys]
-                recurrence_note = (
-                    f"Đã giữ lịch hiện tại và mở rộng lặp hàng tuần tới {sem_rec.until_date.strftime('%d/%m/%Y')} (tổng {len(expanded_all)} buổi)."
-                    if sem_rec.until_date is not None
-                    else f"Đã giữ lịch hiện tại và xếp lặp giống như vậy cho {sem_rec.weeks_count} tuần tiếp theo (tổng {len(expanded_all)} buổi)."
-                )
-            else:
-                combined_text = f"{req.pending_draft_text.strip()} {raw}" if has_pending_draft else raw
-                parsed = materialize_nlu_events(
-                    semantic_decision.events,
-                    combined_text=combined_text,
-                    student_id=req.student_id,
-                    base_date=monday.isoformat(),
-                    reference_date=today,
-                )
-                if (
-                    not parsed
-                    and "time" not in semantic_decision.missing_fields
-                    and "day" not in semantic_decision.missing_fields
-                    and hasattr(backend, "generate_json")
-                ):
-                    try:
-                        parsed = parse_schedule_text(
-                            combined_text,
-                            backend=backend,
-                            default_student_id=req.student_id,
-                            base_date=monday.isoformat(),
-                            reference_date=today,
-                        )
-                    except Exception:
-                        parsed = []
-                parsed = _propagate_and_normalize_locations(
-                    parsed,
-                    shared_loc=semantic_decision.shared_location,
-                    overwrite_all=False,
-                    source_text=combined_text,
-                )
-                missing_day = "day" in semantic_decision.missing_fields
-                missing_time = not parsed
-                missing_loc = (
-                    any(not ev.location_id for ev in parsed)
-                    if parsed
-                    else (("location" in semantic_decision.missing_fields) and not semantic_decision.shared_location)
-                )
-                if missing_day or missing_time or missing_loc:
-                    return {
-                        "is_chat": True,
-                        "needs_clarification": True,
-                        "pending_draft_text": combined_text,
-                        "student_id": req.student_id,
-                        "explanation_vi": _build_missing_fields_reply(
-                            combined_text,
-                            parsed,
-                            missing_day=missing_day,
-                            missing_time=missing_time,
-                            missing_loc=missing_loc,
-                            backend=backend,
-                            user_message=raw,
-                            history=req.history,
-                        ),
-                    }
-                sem_rec = semantic_decision.to_recurrence_spec(today)
-                if sem_rec.is_weekly:
-                    parsed = expand_weekly_recurrence(parsed, sem_rec, reference_date=today)
-                    recurrence_note = (
-                        f"Lịch lặp hàng tuần đã được trải đều tới {sem_rec.until_date.strftime('%d/%m/%Y')} ({len(parsed)} buổi)."
-                        if sem_rec.until_date is not None
-                        else f"Lịch lặp hàng tuần đã được xếp cho {sem_rec.weeks_count} tuần liên tiếp ({len(parsed)} buổi)."
-                    )
-        else:
-            prior_travel = effective_travel if effective_travel is not None else recover_travel_from_history_offline(req.history)
-            outcome = route_offline_turn(
-                raw,
-                req,
-                today=today,
-                monday=monday,
-                prior_travel=prior_travel,
-                backend=backend,
-                validate_events=_validate_event_list,
-                build_travel_lookup=_build_user_travel_lookup,
-                propagate_locations=_propagate_and_normalize_locations,
-                build_missing_reply=_build_missing_fields_reply,
-                build_oos=_build_oos_response,
-                build_qa=_build_qa_response,
-                build_confirm_save=_build_confirm_save_response,
-                build_clear_all=_build_clear_all_response,
-                build_clear_proposal=_build_clear_proposal_response,
+            removed_desc = ", ".join(f"{e.title} ({e.start_at.strftime('%d/%m %H:%M')})" for e in removed[:4])
+            reply = render_grounded_reply(
+                backend,
+                task_instruction="Xác nhận ngắn gọn trong 1-2 câu tự nhiên về các buổi lịch vừa xóa theo đúng dữ liệu sự thật.",
+                facts=[f"Đã xóa {len(removed)} buổi lịch: {removed_desc}.", f"Số buổi còn lại trên lịch: {len(kept)}."],
+                user_message=raw,
+                history=None,
+                required_any=("xóa", "gỡ", "bỏ", "hủy"),
+                forbidden_substrings=GLOBAL_FORBIDDEN_HALLUCINATIONS,
+                max_new_tokens=100,
             )
-            if outcome.early_response is not None:
-                return outcome.early_response
-            parsed = outcome.parsed or []
-            recurrence_note = outcome.recurrence_note
-            effective_travel = outcome.effective_travel
-            is_travel_followup = outcome.is_travel_followup
-            is_recurrence_followup = outcome.is_recurrence_followup
+            return {
+                "is_chat": False,
+                "action": "delete_events",
+                "student_id": req.student_id,
+                "before_events": [e.model_dump(mode="json") for e in kept],
+                "proposed_events": [e.model_dump(mode="json") for e in kept],
+                "deleted_event_ids": [e.event_id for e in removed],
+                "violations": [],
+                "pending_draft_text": "",
+                "awaiting_travel": False,
+                "explanation_vi": reply,
+            }
+        if intent == "qa" or (intent == "confirm_save" and not req.pending_proposed_events):
+            return _build_qa_response(raw, req, travel_lookup, backend)
+
+        if intent == "supply_travel" and working_pool and effective_travel is not None:
+            is_travel_followup = True
+        elif intent == "repeat_existing" and working_pool:
+            is_recurrence_followup = True
+            anchor_raw = req.pending_proposed_events or req.pending_before_events or req.saved_events
+            anchor_objs = _validate_event_list(list(anchor_raw))
+            sem_rec = semantic_decision.to_recurrence_spec(today)
+            expanded_all = expand_weekly_recurrence(anchor_objs, sem_rec, reference_date=today, keep_anchor_events=True)
+            anchor_keys = {(e.title.strip().lower(), e.start_at, e.end_at) for e in anchor_objs}
+            parsed = [ev for ev in expanded_all if (ev.title.strip().lower(), ev.start_at, ev.end_at) not in anchor_keys]
+            recurrence_note = (
+                f"Đã giữ lịch hiện tại và mở rộng lặp hàng tuần tới {sem_rec.until_date.strftime('%d/%m/%Y')} (tổng {len(expanded_all)} buổi)."
+                if sem_rec.until_date is not None
+                else f"Đã giữ lịch hiện tại và xếp lặp giống như vậy cho {sem_rec.weeks_count} tuần tiếp theo (tổng {len(expanded_all)} buổi)."
+            )
+        else:
+            combined_text = f"{req.pending_draft_text.strip()} {raw}" if has_pending_draft else raw
+            parsed = materialize_nlu_events(
+                semantic_decision.events,
+                combined_text=combined_text,
+                student_id=req.student_id,
+                base_date=monday.isoformat(),
+                reference_date=today,
+            )
+            if (
+                not parsed
+                and "time" not in semantic_decision.missing_fields
+                and "day" not in semantic_decision.missing_fields
+                and hasattr(backend, "generate_json")
+            ):
+                try:
+                    parsed = parse_schedule_text(
+                        combined_text,
+                        backend=backend,
+                        default_student_id=req.student_id,
+                        base_date=monday.isoformat(),
+                        reference_date=today,
+                    )
+                except Exception:
+                    parsed = []
+            parsed = _propagate_and_normalize_locations(
+                parsed,
+                shared_loc=semantic_decision.shared_location,
+                overwrite_all=False,
+                source_text=combined_text,
+            )
+            missing_day = "day" in semantic_decision.missing_fields
+            missing_time = not parsed
+            missing_loc = (
+                any(not ev.location_id for ev in parsed)
+                if parsed
+                else (("location" in semantic_decision.missing_fields) and not semantic_decision.shared_location)
+            )
+            if missing_day or missing_time or missing_loc:
+                return {
+                    "is_chat": True,
+                    "needs_clarification": True,
+                    "pending_draft_text": combined_text,
+                    "student_id": req.student_id,
+                    "explanation_vi": _build_missing_fields_reply(
+                        combined_text,
+                        parsed,
+                        missing_day=missing_day,
+                        missing_time=missing_time,
+                        missing_loc=missing_loc,
+                        backend=backend,
+                        user_message=raw,
+                    ),
+                }
+            sem_rec = semantic_decision.to_recurrence_spec(today)
+            if sem_rec.is_weekly:
+                parsed = expand_weekly_recurrence(parsed, sem_rec, reference_date=today)
+                recurrence_note = (
+                    f"Lịch lặp hàng tuần đã được trải đều tới {sem_rec.until_date.strftime('%d/%m/%Y')} ({len(parsed)} buổi)."
+                    if sem_rec.until_date is not None
+                    else f"Lịch lặp hàng tuần đã được xếp cho {sem_rec.weeks_count} tuần liên tiếp ({len(parsed)} buổi)."
+                )
 
     travel_lookup = _build_user_travel_lookup(effective_travel)
     base_context_raw = (
@@ -835,7 +774,7 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
     solver_events, dynamic_cands, target_shifts = _build_dynamic_candidates(
         merged_events, req.include_alt, travel_minutes=effective_travel
     )
-    is_advisory = semantic_decision.is_advisory if semantic_decision is not None else is_advisory_offline(raw)
+    is_advisory = semantic_decision.is_advisory if semantic_decision is not None else False
     nlg_user_msg = (
         f"Thời gian di chuyển giữa hai địa điểm là {raw}. Hãy kiểm tra xung đột và đề xuất khung giờ phù hợp giúp mình."
         if is_travel_followup
@@ -874,7 +813,7 @@ def analyze_image(
     client_today: str | None = Form(None),
     caption: str = Form(""),
 ) -> dict[str, Any]:
-    """Analyze uploaded or pasted schedule image via vision_parser Adapter."""
+    """Analyze uploaded or pasted schedule image via vision_parser Adapter + Qwen3-4B caption NLU."""
     today, monday = _resolve_client_dates(client_today)
     travel_lookup = _build_user_travel_lookup(travel_minutes)
     suffix = (Path(file.filename or "upload.png").suffix or ".png").lower()
@@ -887,34 +826,25 @@ def analyze_image(
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
         tmp.write(content)
         tmp_path = Path(tmp.name)
-    nlg_backend = _get_qwen() if use_gpu else None
+    nlg_backend = _get_qwen()
     try:
-        if use_gpu:
-            try:
-                parsed = _get_vision().parse_image(
-                    tmp_path,
-                    target_person=target_person,
-                    student_id=student_id,
-                    base_date=monday.isoformat(),
-                ).events
-            except Exception:
-                err_reply = render_grounded_reply(
-                    nlg_backend,
-                    task_instruction="Thông báo ngắn gọn trong 1-2 câu tự nhiên rằng hệ thống chưa đọc rõ được khung giờ trong ảnh, gợi ý sinh viên gửi ảnh rõ nét hơn hoặc nhắn trực tiếp lịch.",
-                    facts=["Kết quả đọc ảnh OCR: không nhận diện được bảng lịch rõ ràng."],
-                    user_message="Mình vừa gửi ảnh thời khóa biểu lên.",
-                    fallback_text="Mình chưa đọc rõ được các khung giờ trong ảnh này. Bạn vui lòng chọn ảnh rõ nét hơn hoặc nhắn trực tiếp lịch học và ca làm nhé.",
-                    required_any=("ảnh", "nhắn", "khung giờ", "rõ"),
-                    max_new_tokens=110,
-                )
-                return {"is_chat": True, "student_id": student_id, "explanation_vi": err_reply}
-        else:
-            parsed = parse_schedule_text(
-                f"{student_id}: ca làm 13:00-17:00 tại Store_Q1",
-                backend=None,
+        try:
+            parsed = _get_vision().parse_image(
+                tmp_path,
+                target_person=target_person,
+                student_id=student_id,
                 base_date=monday.isoformat(),
-                reference_date=today,
+            ).events
+        except Exception:
+            err_reply = render_grounded_reply(
+                nlg_backend,
+                task_instruction="Thông báo ngắn gọn trong 1-2 câu tự nhiên rằng hệ thống chưa đọc rõ được khung giờ trong ảnh, gợi ý sinh viên gửi ảnh rõ nét hơn hoặc nhắn trực tiếp lịch.",
+                facts=["Kết quả đọc ảnh OCR: không nhận diện được bảng lịch rõ ràng."],
+                user_message="Mình vừa gửi ảnh thời khóa biểu lên.",
+                required_any=("ảnh", "nhắn", "khung giờ", "rõ"),
+                max_new_tokens=110,
             )
+            return {"is_chat": True, "student_id": student_id, "explanation_vi": err_reply}
     finally:
         tmp_path.unlink(missing_ok=True)
 
@@ -924,7 +854,6 @@ def analyze_image(
             task_instruction="Thông báo ngắn gọn trong 1-2 câu tự nhiên rằng không tìm thấy khung giờ học hay ca làm nào trong ảnh, gợi ý sinh viên gửi ảnh rõ hơn hoặc nhắn bằng chữ.",
             facts=["Kết quả đọc ảnh OCR: 0 sự kiện lịch được tìm thấy."],
             user_message="Mình vừa gửi ảnh thời khóa biểu lên.",
-            fallback_text="Mình không tìm thấy khung giờ học hay ca làm nào trong ảnh này. Bạn thử gửi ảnh rõ hơn hoặc nhắn lịch bằng chữ nhé.",
             required_any=("ảnh", "khung giờ", "không tìm thấy", "nhắn"),
             max_new_tokens=110,
         )
@@ -932,7 +861,7 @@ def analyze_image(
 
     img_recurrence_note = ""
     if caption.strip():
-        cap_dec = understand_caption_with_llm(nlg_backend, caption, today=today) if nlg_backend is not None else None
+        cap_dec = understand_caption_with_llm(nlg_backend, caption, today=today)
         if cap_dec is not None:
             if cap_dec.travel_minutes is not None and travel_minutes is None:
                 travel_minutes = max(0.0, min(240.0, float(cap_dec.travel_minutes)))
@@ -945,20 +874,13 @@ def analyze_image(
                     pass
             elif cap_dec.repeat_weeks and cap_dec.repeat_weeks >= 1:
                 img_rec = RecurrenceSpec(is_weekly=True, weeks_count=min(16, int(cap_dec.repeat_weeks)))
-        else:
-            cap_travel = extract_user_travel_minutes(caption, allow_bare_duration=False)
-            if cap_travel is not None and travel_minutes is None:
-                travel_minutes = cap_travel
-                travel_lookup = _build_user_travel_lookup(travel_minutes)
-            img_rec = extract_recurrence_spec(caption, reference_date=today)
-
-        if img_rec.is_weekly:
-            parsed = expand_weekly_recurrence(parsed, img_rec, reference_date=today)
-            img_recurrence_note = (
-                f"Lịch từ ảnh đã được xếp lặp hàng tuần tới {img_rec.until_date.strftime('%d/%m/%Y')} ({len(parsed)} buổi)."
-                if img_rec.until_date is not None
-                else f"Lịch từ ảnh đã được xếp lặp cho {img_rec.weeks_count} tuần liên tiếp ({len(parsed)} buổi)."
-            )
+            if img_rec.is_weekly:
+                parsed = expand_weekly_recurrence(parsed, img_rec, reference_date=today)
+                img_recurrence_note = (
+                    f"Lịch từ ảnh đã được xếp lặp hàng tuần tới {img_rec.until_date.strftime('%d/%m/%Y')} ({len(parsed)} buổi)."
+                    if img_rec.until_date is not None
+                    else f"Lịch từ ảnh đã được xếp lặp cho {img_rec.weeks_count} tuần liên tiếp ({len(parsed)} buổi)."
+                )
 
     solver_events, dynamic_cands, target_shifts = _build_dynamic_candidates(
         parsed, include_alt, travel_minutes=travel_minutes

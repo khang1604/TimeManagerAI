@@ -183,6 +183,7 @@ def _format_vertical_card_list_lines(
             if id(b) not in header_ids
             and id(b) not in used_date_ids
             and y_start - 2.0 <= b["cy"] < y_end - 2.0
+            and not (len(b["text"].strip()) <= 1 and (b["x1"] - b["x0"]) <= median_h * 1.4)
         ]
         if not sec_boxes:
             continue

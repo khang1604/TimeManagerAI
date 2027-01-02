@@ -236,7 +236,8 @@ def understand_turn_with_llm(
         "- delete_events: người dùng muốn xóa 1 hoặc vài buổi cụ thể trong danh sách lịch hiện có (điền đúng event_id vào delete_event_ids).\n"
         "- clear_all: người dùng muốn xóa sạch toàn bộ lịch đã lưu và đề xuất.\n"
         "- add_or_update: người dùng đang nhập lịch mới HOẶC đang bổ sung thông tin (giờ/ngày/địa điểm) cho bản nháp đang dở. "
-        "Khi có bản nháp từ lượt trước, LUÔN gộp đầy đủ bản nháp + tin nhắn mới nhất để điền TẤT CẢ sự kiện vào mảng events (mỗi phần tử gồm: title, type ['study'|'work'|'personal'], days [2..7, CN=8], date ['YYYY-MM-DD' nếu nêu ngày cụ thể hoặc tuần sau], start 'HH:MM', end 'HH:MM', diff 1-5, loc, fixed). "
+        "Khi có bản nháp từ lượt trước, LUÔN gộp đầy đủ bản nháp + tin nhắn mới nhất để điền TẤT CẢ sự kiện vào mảng events (mỗi phần tử gồm: title, type ['study'|'work'|'personal'], days [2..7, CN=8], date [null nếu nêu theo thứ như Thứ 2/3/6, CHỈ điền 'YYYY-MM-DD' khi nêu ngày cụ thể như hôm nay/ngày mai/05/01/tuần sau — tra trực tiếp Bảng lịch bên dưới], start 'HH:MM', end 'HH:MM', diff 1-5, loc, fixed). "
+        "Đổi giờ 12h sang 24h phải GIỮ ĐÚNG PHÚT LẺ (vd: 'chiều 12h30-4h30' -> start='12:30', end='16:30'; '7h30' -> '07:30'; '5h chiều' -> '17:00'). "
         "Nếu người dùng nói tất cả/cùng tòa nhà/cùng cơ sở thì điền shared_location và gắn đúng tên đó vào mọi buổi tương ứng (viết thống nhất 1 chính tả duy nhất); nếu nêu nhiều địa điểm khác nhau cho từng môn thì để shared_location=null và gắn loc riêng từng buổi. "
         "Chấp nhận mọi tên địa điểm ngắn mà sinh viên cung cấp (vd: 'Hutech', 'Thủ Đức', 'E1', 'quán cafe', 'ở nhà') — KHÔNG đòi hỏi số phòng hay địa chỉ chi tiết. "
         "TUYỆT ĐỐI KHÔNG tự bịa ngày/giờ/địa điểm nếu sinh viên chưa nêu: liệt kê mục thực sự thiếu vào missing_fields ('day','time','location'). "
@@ -252,8 +253,16 @@ def understand_turn_with_llm(
         f"Trạng thái: đang chờ số phút di chuyển={'CÓ' if awaiting_travel else 'KHÔNG'}, "
         f"đang có lịch đề xuất chờ lưu={'CÓ' if has_proposed else 'KHÔNG'}."
     )
+    this_week_map = ", ".join(
+        f"{_WEEKDAY_VI[i]}={(monday + timedelta(days=i)).isoformat()}" for i in range(7)
+    )
+    next_week_map = ", ".join(
+        f"{_WEEKDAY_VI[i]}={(monday + timedelta(days=7 + i)).isoformat()}" for i in range(7)
+    )
     user_prompt = (
-        f"Hôm nay là {weekday_vi} {today.isoformat()}, ngày mai {tomorrow_str}, Thứ 2 tuần này {monday.isoformat()}.\n"
+        f"Hôm nay là {weekday_vi} {today.isoformat()}, ngày mai {tomorrow_str}.\n"
+        f"Bảng lịch tuần này: {this_week_map}.\n"
+        f"Bảng lịch tuần tới: {next_week_map}.\n"
         f"{state_flags}\n"
         f"{draft_block}"
         f"Lịch hiện có trên hệ thống:\n{_summarize_current_events_for_nlu(current_events)}\n\n"

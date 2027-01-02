@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
-from datetime import date, datetime, timedelta
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -12,44 +13,61 @@ from typing import Any, Protocol
 
 from pydantic import ValidationError
 
-from src.perception.offline_fallback import (
-    DEFAULT_RECURRING_WEEKS,
-    MAX_RECURRING_WEEKS,
-    TZ_VN,
-    RecurrenceSpec,
-    RuleFallbackTextBackend,
-    _PERSONAL_KEYWORDS,
-    _UNTIL_EXACT_DATE_RE,
-    _UNTIL_MONTH_PHASE_RE,
-    classify_event_type,
-    current_week_monday,
-    extract_recurrence_spec,
-    extract_user_travel_minutes,
-    has_explicit_date_cue,
-)
 from src.perception.schemas import ScheduleEvent
 
+TZ_VN = timezone(timedelta(hours=7))
 DEFAULT_MODEL_ID = "Qwen/Qwen3-4B-Instruct-2507"
+DEFAULT_RECURRING_WEEKS = 4
+MAX_RECURRING_WEEKS = 16
 MAX_EXPANDED_EVENTS = 80
 
-__all__ = [
-    "DEFAULT_MODEL_ID",
-    "DEFAULT_RECURRING_WEEKS",
-    "MAX_EXPANDED_EVENTS",
-    "MAX_RECURRING_WEEKS",
-    "TZ_VN",
-    "QwenTextBackend",
-    "RecurrenceSpec",
-    "RuleFallbackTextBackend",
-    "TextLLMBackend",
-    "classify_event_type",
-    "current_week_monday",
-    "expand_weekly_recurrence",
-    "extract_recurrence_spec",
-    "extract_user_travel_minutes",
-    "has_explicit_date_cue",
-    "parse_schedule_text",
-]
+_PERSONAL_KEYWORDS = (
+    "cầu lông",
+    "đánh cầu",
+    "gym",
+    "thể thao",
+    "đá bóng",
+    "bóng đá",
+    "bơi",
+    "chạy bộ",
+    "tập thể dục",
+    "đi chơi",
+    "gặp bạn",
+    "câu lạc bộ",
+    "clb",
+    "xem phim",
+)
+_UNTIL_EXACT_DATE_RE = re.compile(
+    r"(?:cho\s+)?(?:tới|đến)\s+(?:ngày\s+)?(\d{1,2})/(\d{1,2})(?:/(\d{4}))?",
+    re.IGNORECASE,
+)
+_UNTIL_MONTH_PHASE_RE = re.compile(
+    r"(?:cho\s+)?(?:tới|đến)\s+(?:(?P<phase>đầu|giữa|cuối|hết)\s+)?tháng\s*(?P<month>\d{1,2})(?:/(?P<year>\d{4}))?",
+    re.IGNORECASE,
+)
+_BAD_TZ_RE = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+07:)[^\"]+")
+_CJK_RE = re.compile(r"[\u4E00-\u9FFF]+")
+_TRAILING_PREP_RE = re.compile(r"(?:\s+(?:từ|lúc|đến|tới|ở|tại))+\s*$", re.IGNORECASE)
+_EXPLICIT_END_AMPM_RE = re.compile(
+    r"(?:đến|tới|-|–)\s*(?P<eh>\d{1,2})(?:[:hg](?P<em>\d{2})|[hg]|\s*rưỡi|\s*giờ)?\s*(?P<e_half>rưỡi)?\s*(?P<ampm>chiều|tối)",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class RecurrenceSpec:
+    """Weekly recurrence parameters produced by AI Semantic NLU."""
+
+    is_weekly: bool
+    until_date: date | None = None
+    weeks_count: int = DEFAULT_RECURRING_WEEKS
+    used_default_weeks: bool = False
+
+
+def current_week_monday(reference_date: date | None = None) -> date:
+    """Return Monday of the week containing reference_date (defaults to today in UTC+7)."""
+    ref = reference_date or datetime.now(TZ_VN).date()
+    return ref - timedelta(days=ref.weekday())
 
 
 def expand_weekly_recurrence(
@@ -238,6 +256,7 @@ class QwenTextBackend:
         history: list[dict[str, str]] | None = None,
         max_new_tokens: int = 160,
         temperature: float = 0.35,
+        use_adapter: bool = False,
     ) -> str:
         """Run non-thinking inference for natural multi-turn Vietnamese NLG/chat."""
         self._ensure_loaded()
@@ -255,14 +274,20 @@ class QwenTextBackend:
             enable_thinking=False,
         )
         inputs = self._tokenizer([text], return_tensors="pt").to(self._model.device)
-        output_ids = self._model.generate(
-            **inputs,
-            max_new_tokens=max_new_tokens,
-            do_sample=True,
-            temperature=temperature,
-            top_p=0.85,
-            repetition_penalty=1.1,
+        adapter_ctx = (
+            self._model.disable_adapter()
+            if (not use_adapter and hasattr(self._model, "disable_adapter"))
+            else nullcontext()
         )
+        with adapter_ctx:
+            output_ids = self._model.generate(
+                **inputs,
+                max_new_tokens=max_new_tokens,
+                do_sample=temperature > 0.0,
+                temperature=temperature if temperature > 0.0 else None,
+                top_p=0.85 if temperature > 0.0 else None,
+                repetition_penalty=1.1,
+            )
         generated = output_ids[0][inputs.input_ids.shape[1] :]
         return self._tokenizer.decode(generated, skip_special_tokens=True).strip()
 
@@ -281,15 +306,6 @@ def _strip_code_fences(raw: str) -> str:
         if objs:
             return "[" + ",".join(objs) + "]"
     return cleaned
-
-
-_BAD_TZ_RE = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+07:)[^\"]+")
-_CJK_RE = re.compile(r"[\u4E00-\u9FFF]+")
-_TRAILING_PREP_RE = re.compile(r"(?:\s+(?:từ|lúc|đến|tới|ở|tại))+\s*$", re.IGNORECASE)
-_EXPLICIT_END_AMPM_RE = re.compile(
-    r"(?:đến|tới|-|–)\s*(?P<eh>\d{1,2})(?:[:hg](?P<em>\d{2})|[hg]|\s*rưỡi|\s*giờ)?\s*(?P<e_half>rưỡi)?\s*(?P<ampm>chiều|tối)",
-    re.IGNORECASE,
-)
 
 
 def _clean_title(raw: Any) -> str:
@@ -484,12 +500,12 @@ def parse_schedule_text(
     base_date: str | None = None,
     reference_date: date | None = None,
 ) -> list[ScheduleEvent]:
-    """Parse natural-language schedule text into validated ScheduleEvent objects."""
+    """Parse natural-language schedule text via Qwen3-4B backend into validated ScheduleEvent objects."""
     if not text.strip():
         return []
     ref_date = reference_date or datetime.now(TZ_VN).date()
     resolved_base = base_date or current_week_monday(ref_date).isoformat()
-    active_backend = backend or RuleFallbackTextBackend(default_date=resolved_base, reference_date=ref_date)
+    active_backend = backend or QwenTextBackend()
     raw_json = _strip_code_fences(active_backend.generate_json(text))
     payload = json.loads(raw_json)
     if isinstance(payload, dict):

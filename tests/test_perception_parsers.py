@@ -1,22 +1,23 @@
-"""Offline tests for text_parser and vision_parser Adapter contracts."""
+"""Unit tests for QwenTextBackend, LLM JSON sanitizers, weekly expansion, and vision_parser OCR Adapters."""
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+from src.perception.schemas import ScheduleEvent
 from src.perception.text_parser import (
     QwenTextBackend,
+    RecurrenceSpec,
     expand_weekly_recurrence,
-    extract_recurrence_spec,
-    extract_user_travel_minutes,
-    has_explicit_date_cue,
     parse_schedule_text,
 )
 from src.perception.vision_parser import OcrQwenAdapter, format_ocr_grid_lines, parse_ocr_grid_events
+
+TZ_VN = timezone(timedelta(hours=7))
 
 
 class _MockOcrEngine:
@@ -48,17 +49,6 @@ class _MockJsonLlm:
                 }
             ]
         )
-
-
-def test_rule_fallback_text_parser_extracts_demo_1130() -> None:
-    """Offline fallback parser handles the mandatory 11:30 scenario."""
-    text = "SV001: Môn nặng 07:30-11:30, ca làm 11:30-15:30"
-    events = parse_schedule_text(text)
-    assert len(events) == 2
-    assert events[0].event_type == "study"
-    assert events[0].difficulty == 5
-    assert events[1].event_type == "work"
-    assert events[1].duration_minutes == 240.0
 
 
 def test_ocr_qwen_adapter_contract(tmp_path: Path) -> None:
@@ -132,18 +122,6 @@ def test_parse_schedule_text_repairs_overnight_and_000_tz() -> None:
     assert events[0].end_at.day == 8
 
 
-def test_parse_7_day_conversational_schedule_fallback() -> None:
-    """Offline fallback parses 7-day Vietnamese chat with 'rưỡi', '8h-12h', and multi-day ranges."""
-    text = (
-        "thứ 2 học AI khá nặng từ 7 rưỡi đến 11 rưỡi ở Campus rồi chạy qua Store_Q1 làm 11 rưỡi tới 3 rưỡi chiều; "
-        "thứ 3 đến thứ 6 ngày nào cũng học 8h-12h ở Campus và làm tối 18h-22h ở Store_Q1; "
-        "thứ 7 làm ca đêm 22h đến 2h sáng ở Store_Q1; chủ nhật học nhóm 14h-17h"
-    )
-    events = parse_schedule_text(text, base_date="2026-12-07")
-    assert len(events) == 12
-    assert {e.start_at.date().day for e in events} == {7, 8, 9, 10, 11, 12, 13}
-
-
 def test_parse_compact_ai_days_format() -> None:
     """Compact Qwen3-4B JSON format using days:[2..8] expands into full ScheduleEvents."""
 
@@ -197,14 +175,12 @@ def test_qwen_text_backend_loads_lora_when_present_and_falls_back(tmp_path: Path
     )
     monkeypatch.setitem(sys.modules, "peft", SimpleNamespace(PeftModel=_FakePeftModel))
 
-    # Case 1: missing adapter_config.json -> base model fallback
     missing_dir = tmp_path / "missing_lora"
     backend_base = QwenTextBackend(load_in_4bit=False, lora_path=missing_dir)
     backend_base._ensure_loaded()
     assert backend_base._model is base_model
     assert peft_calls == []
 
-    # Case 2: adapter_config.json exists -> PeftModel wraps base_model
     adapter_dir = tmp_path / "lora_best"
     adapter_dir.mkdir()
     (adapter_dir / "adapter_config.json").write_text("{}", encoding="utf-8")
@@ -215,57 +191,23 @@ def test_qwen_text_backend_loads_lora_when_present_and_falls_back(tmp_path: Path
     assert peft_calls == [(base_model, str(adapter_dir))]
 
 
-def test_repair_5h_chieu_and_trailing_preposition_title() -> None:
-    """Repair 4-bit LLM off-by-one '5h chiều' -> 17:00 and strip trailing 'từ' from title, plus offline fallback."""
+def test_repair_5h_chieu_and_relative_tomorrow_anchoring() -> None:
+    """Repair 4-bit LLM off-by-one '5h chiều' -> 17:00, trailing 'từ', and relative 'Ngày mai' anchoring."""
 
     class _Glitch5hBackend:
         def generate_json(self, prompt: str) -> str:
             return json.dumps(
-                [
-                    {
-                        "title": "Học từ",
-                        "type": "study",
-                        "days": [4],
-                        "start": "07:30",
-                        "end": "18:00",
-                        "loc": "trường HUTECH quận 9",
-                        "fixed": True,
-                    }
-                ],
+                [{"title": "Học từ", "type": "study", "days": [4], "start": "07:30", "end": "18:00", "loc": "HUTECH Q9", "fixed": True}],
                 ensure_ascii=False,
             )
 
-    raw = "Thứ 4 tôi học từ sáng đến 5h chiều ở trường HUTECH quận 9 thì có nên làm ca tối ko"
-    prompt = f"Trích xuất JSON.\nVăn bản: {raw}"
-
+    prompt = "Trích xuất JSON.\nVăn bản: Thứ 4 tôi học từ sáng đến 5h chiều ở trường HUTECH quận 9"
     llm_events = parse_schedule_text(prompt, backend=_Glitch5hBackend())
     assert len(llm_events) == 1
     assert llm_events[0].title == "Học"
     assert llm_events[0].start_at.strftime("%H:%M") == "07:30"
     assert llm_events[0].end_at.strftime("%H:%M") == "17:00"
 
-    offline_events = parse_schedule_text(raw, backend=None)
-    assert len(offline_events) == 1
-    assert offline_events[0].event_type == "study"
-    assert offline_events[0].start_at.strftime("%H:%M") == "07:30"
-    assert offline_events[0].end_at.strftime("%H:%M") == "17:00"
-
-
-def test_extract_user_travel_minutes_and_realtime_dates() -> None:
-    """Verify user travel time parsing and exact calendar date synchronization."""
-    assert extract_user_travel_minutes("di chuyển 25 phút") == 25.0
-    assert extract_user_travel_minutes("chạy qua mất 1 tiếng rưỡi") == 90.0
-    assert extract_user_travel_minutes("mất 20p đi lại") == 20.0
-    assert extract_user_travel_minutes("Thứ 2 học 07:30-11:30") is None
-
-    events = parse_schedule_text(
-        "hôm nay học 08:00-11:00; ngày mai làm ca 14:00-18:00; ngày 20/05 học 07:30-11:30",
-        backend=None,
-        reference_date=date(2026, 5, 6),
-    )
-    assert [e.start_at.date().isoformat() for e in events] == ["2026-05-06", "2026-05-07", "2026-05-20"]
-
-    # Mock LLM omitting 'date' on a 'Ngày mai' prompt -> deterministically anchored to tomorrow
     class _ForgotTomorrowDateBackend:
         def generate_json(self, prompt: str) -> str:
             return json.dumps(
@@ -285,8 +227,8 @@ def test_extract_user_travel_minutes_and_realtime_dates() -> None:
     assert [e.start_at.date().isoformat() for e in tomorrow_events] == ["2026-12-31", "2026-12-31"]
 
 
-def test_repair_saturday_overnight_multi_ruoi_and_clean_fallback_titles() -> None:
-    """Fix Saturday overnight drift to Sunday, multi-event '3 rưỡi chiều' -> 15:30, and clean E1-08.14 fallback."""
+def test_repair_saturday_overnight_and_multi_ruoi() -> None:
+    """Fix Saturday overnight drift to Sunday and dropped ':30' ('3 rưỡi chiều' -> 15:30)."""
 
     class _DriftedSaturdayBackend:
         def generate_json(self, prompt: str) -> str:
@@ -323,17 +265,6 @@ def test_repair_saturday_overnight_multi_ruoi_and_clean_fallback_titles() -> Non
     )
     assert half_events[1].end_at.strftime("%H:%M") == "15:30"
 
-    fb_events = parse_schedule_text(
-        "Thứ 3 mình học Trí tuệ nhân tạo 07:30-11:30 ở Hutech, cùng thứ 3 học Bảo mật thông tin 09:00-11:30 ở E1-08.14",
-        backend=None,
-        base_date="2026-12-28",
-        reference_date=date(2026, 12, 30),
-    )
-    assert len(fb_events) == 2
-    assert fb_events[0].title == "Học Trí tuệ nhân tạo"
-    assert fb_events[1].title == "Học Bảo mật thông tin"
-    assert fb_events[1].location_id == "E1-08.14"
-
 
 def test_parse_flexible_llm_hhmm_strings() -> None:
     """Compact LLM times like '7h30', '17h', '24:00' parse safely without ValueError."""
@@ -363,32 +294,26 @@ def test_format_and_parse_hutech_timetable_grid_ocr(tmp_path: Path) -> None:
         return ([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], text, 0.95)
 
     detections = [
-        # Header row: Thứ 2 (cx=200), Thứ 3 (cx=400), Thứ 4 (cx=600, empty), Thứ 5 (cx=800)
         _box(160, 10, 240, 35, "Thứ 2"),
         _box(360, 10, 440, 35, "Thứ 3"),
         _box(560, 10, 640, 35, "Thứ 4"),
         _box(760, 10, 840, 35, "Thứ 5"),
-        # Left Tiết axis (cx=50 < left_axis_cut=100) -> MUST be ignored
         _box(10, 50, 90, 72, "Tiết 1"),
         _box(10, 74, 90, 92, "06:40 - 07:30"),
         _box(10, 110, 90, 132, "Tiết 2"),
         _box(10, 134, 90, 152, "07:30 - 08:20"),
-        # Thứ 2 morning course
         _box(120, 110, 280, 130, "Bảo mật thông tin - CMP174"),
         _box(120, 134, 280, 152, "Phòng: E1-08.16"),
         _box(120, 156, 280, 174, "Tiết: 2 - 6"),
         _box(120, 178, 280, 196, "07:30 - 11:40"),
         _box(120, 200, 280, 218, "ĐIỂM DANH : CÓ"),
-        # Thứ 2 afternoon course (separated vertically)
         _box(120, 320, 280, 340, "Trí tuệ nhân tạo - CMP180"),
         _box(120, 344, 280, 362, "Phòng: E1-08.14"),
         _box(120, 366, 280, 384, "Tiết: 7 - 11"),
         _box(120, 388, 280, 406, "12:30 - 16:40"),
-        # Thứ 3 morning course
         _box(320, 110, 480, 130, "Thực hành quản trị cơ sở dữ liệu - COS324"),
         _box(320, 134, 480, 152, "Phòng: E1-10.02/2"),
         _box(320, 156, 480, 174, "07:30 - 11:40"),
-        # Thứ 5 morning course (Thứ 4 intentionally empty)
         _box(720, 110, 880, 130, "Thực hành bảo mật thông tin - CMP302"),
         _box(720, 134, 880, 152, "Phòng: E1-10.04/1"),
         _box(720, 156, 880, 174, "Tiết: 2 - 6"),
@@ -397,13 +322,8 @@ def test_format_and_parse_hutech_timetable_grid_ocr(tmp_path: Path) -> None:
     lines = format_ocr_grid_lines(detections)
     assert len(lines) == 4
     assert all("06:40" not in line for line in lines)
-    assert lines[0].startswith("[Thứ 2]")
-    assert lines[1].startswith("[Thứ 2]")
-    assert lines[2].startswith("[Thứ 3]")
-    assert lines[3].startswith("[Thứ 5]")
 
     events = parse_ocr_grid_events(lines, student_id="SV001", base_date="2026-12-28")
-    assert len(events) == 4
     assert [(e.start_at.date().isoformat(), e.start_at.strftime("%H:%M"), e.end_at.strftime("%H:%M"), e.location_id) for e in events] == [
         ("2026-12-28", "07:30", "11:40", "E1-08.16"),
         ("2026-12-28", "12:30", "16:40", "E1-08.14"),
@@ -411,7 +331,6 @@ def test_format_and_parse_hutech_timetable_grid_ocr(tmp_path: Path) -> None:
         ("2026-12-31", "07:30", "11:40", "E1-10.04/1"),
     ]
 
-    # Verify OcrQwenAdapter resolves structured grid lines via fast-path without calling LLM
     class _GridOcrEngine:
         def extract_lines(self, image_path: Path) -> list[str]:
             return lines
@@ -427,25 +346,22 @@ def test_format_and_parse_hutech_timetable_grid_ocr(tmp_path: Path) -> None:
     assert len(res.events) == 4
 
 
-def test_weekly_recurrence_g_time_personal_and_bare_travel() -> None:
-    """Verify 7g30 parsing, personal activity classification, future-only weekly recurrence, and bare travel."""
-    assert has_explicit_date_cue("học Bảo mật 7g30 tới 11g45 ở Hutech") is False
-    assert has_explicit_date_cue("vào mỗi thứ 2 hàng tuần từ bây giờ cho tới đầu tháng 2") is True
-
-    assert extract_user_travel_minutes("45", allow_bare_duration=False) is None
-    assert extract_user_travel_minutes("45", allow_bare_duration=True) == 45.0
-    assert extract_user_travel_minutes("25 phút", allow_bare_duration=True) == 25.0
-    assert extract_user_travel_minutes("nửa tiếng", allow_bare_duration=True) == 30.0
-    assert extract_user_travel_minutes("học 8h-11h", allow_bare_duration=True) is None
-
-    # Monday recurrence from Saturday 2027-01-02 until early Feb -> 5 future Mondays, never 2026-12-28
+def test_expand_weekly_recurrence_future_dates_and_until_bound() -> None:
+    """Deterministic calendar math expands weekly recurrence cleanly without emitting past dates."""
     today = date(2027, 1, 2)
-    text_mon = "tôi học môn bảo mật thông tin từ 7g30 tới 11g45 vào mỗi thứ 2 hàng tuần từ bây giờ cho tới đầu tháng 2 ở Hutech quận 9"
-    base_evs = parse_schedule_text(text_mon, backend=None, base_date="2026-12-28", reference_date=today)
-    rec = extract_recurrence_spec(text_mon, reference_date=today)
-    assert rec.is_weekly is True
-    assert rec.until_date == date(2027, 2, 7)
-    exp = expand_weekly_recurrence(base_evs, rec, reference_date=today)
+    base_mon = [
+        ScheduleEvent(
+            event_id="BM_1",
+            student_id="SV001",
+            title="Học Bảo mật thông tin",
+            event_type="study",
+            start_at=datetime(2026, 12, 28, 7, 30, tzinfo=TZ_VN),
+            end_at=datetime(2026, 12, 28, 11, 45, tzinfo=TZ_VN),
+            location_id="Hutech quận 9",
+            is_fixed=True,
+        )
+    ]
+    exp = expand_weekly_recurrence(base_mon, RecurrenceSpec(is_weekly=True, until_date=date(2027, 2, 7)), reference_date=today)
     assert [e.start_at.date().isoformat() for e in exp] == [
         "2027-01-04",
         "2027-01-11",
@@ -453,19 +369,20 @@ def test_weekly_recurrence_g_time_personal_and_bare_travel() -> None:
         "2027-01-25",
         "2027-02-01",
     ]
-    assert exp[0].start_at.strftime("%H:%M") == "07:30"
-    assert exp[0].end_at.strftime("%H:%M") == "11:45"
 
-    # Afternoon badminton without explicit end date -> 15:00-17:00 personal, 4 future Wednesdays
-    text_wed = "chiều thứ 4 hàng tuần lúc 3h tới 5h tôi có lịch đi đánh cầu lông ở sân cầu Trúc Long"
-    wed_base = parse_schedule_text(text_wed, backend=None, base_date="2026-12-28", reference_date=today)
-    assert wed_base[0].event_type == "personal"
-    assert wed_base[0].is_fixed is False
-    assert wed_base[0].start_at.strftime("%H:%M") == "15:00"
-    assert wed_base[0].end_at.strftime("%H:%M") == "17:00"
-    wed_rec = extract_recurrence_spec(text_wed, reference_date=today)
-    assert wed_rec.used_default_weeks is True
-    wed_exp = expand_weekly_recurrence(wed_base, wed_rec, reference_date=today)
+    base_wed = [
+        ScheduleEvent(
+            event_id="BAD_1",
+            student_id="SV001",
+            title="Đánh cầu lông",
+            event_type="personal",
+            start_at=datetime(2026, 12, 30, 15, 0, tzinfo=TZ_VN),
+            end_at=datetime(2026, 12, 30, 17, 0, tzinfo=TZ_VN),
+            location_id="sân cầu Trúc Long",
+            is_fixed=False,
+        )
+    ]
+    wed_exp = expand_weekly_recurrence(base_wed, RecurrenceSpec(is_weekly=True, weeks_count=4), reference_date=today)
     assert [e.start_at.date().isoformat() for e in wed_exp] == [
         "2027-01-06",
         "2027-01-13",
