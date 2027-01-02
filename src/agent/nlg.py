@@ -20,11 +20,12 @@ _MARKDOWN_BULLET_RE = re.compile(r"(?m)^\s*[*•]\s+")
 _HHMM_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
 
 _BASE_PERSONA_RULES = (
-    "Bạn là TimeManager AI, trợ lý xếp lịch học và ca làm việc cho sinh viên, trò chuyện trực tiếp bằng tiếng Việt tự nhiên (xưng 'mình' - 'bạn'). "
-    "Hãy viết câu trả lời linh hoạt, gần gũi, đi thẳng vào vấn đề dựa đúng ngữ cảnh hội thoại và dữ liệu sự thật bên dưới. "
-    "TUYỆT ĐỐI KHÔNG lặp lại nguyên văn câu hỏi của người dùng, KHÔNG chép lại các nhãn máy móc như 'Tin nhắn của bạn:', 'Trả lời:', 'Ghi chú hệ thống:', 'Dữ liệu sự thật:', "
-    "KHÔNG dùng định dạng Markdown (** hay ##), KHÔNG dùng emoji và KHÔNG chèn ký tự tiếng Trung/Nhật/Hàn. "
-    "TUYỆT ĐỐI không bịa thêm sự kiện, giờ giấc, địa điểm hoặc thay đổi kết quả tính toán từ hệ thống."
+    "Bạn là TimeManager AI, trợ lý xếp lịch học và ca làm việc cho sinh viên, trò chuyện trực tiếp bằng tiếng Việt tự nhiên (luôn xưng 'mình' - 'bạn', không xưng 'tôi'). "
+    "Hãy viết câu trả lời ngắn gọn 2-3 câu, thân thiện, đi thẳng vào vấn đề và chỉ dựa 100% vào mục 'Dữ liệu sự thật từ hệ thống' bên dưới. "
+    "TUYỆT ĐỐI KHÔNG lặp lại nguyên văn câu hỏi, KHÔNG viết các nhãn máy móc như 'Tin nhắn của bạn:', 'Trả lời:', 'Ghi chú hệ thống:', "
+    "KHÔNG dùng Markdown (** hay ##), KHÔNG emoji, KHÔNG ký tự tiếng Trung/Nhật/Hàn. "
+    "TUYỆT ĐỐI KHÔNG bịa thêm hoạt động cũ, KHÔNG bịa khoảng cách km, KHÔNG gọi hoạt động cá nhân là đi làm, "
+    "KHÔNG liệt kê dài dòng từng ngày lặp lẻ tẻ (chỉ nêu gọn theo thứ và khoảng ngày), và KHÔNG đổi kết quả tính toán từ hệ thống."
 )
 
 
@@ -141,6 +142,43 @@ def render_grounded_reply(
     return fallback_text
 
 
+_WEEKDAY_VI = ("Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7", "Chủ nhật")
+_EVENT_TYPE_VI = {"study": "Học", "work": "Làm việc", "personal": "Hoạt động cá nhân"}
+
+
+def _summarize_events_for_nlg(events: list[ScheduleEvent]) -> str:
+    """Group repeated weekly events concisely so 4-bit LLM never loops enumerating individual dates."""
+    grouped: dict[tuple[str, str, int, str, str, str], list[ScheduleEvent]] = {}
+    for ev in events:
+        key = (
+            ev.title.strip(),
+            ev.event_type,
+            ev.start_at.weekday(),
+            ev.start_at.strftime("%H:%M"),
+            ev.end_at.strftime("%H:%M"),
+            ev.location_id or "chưa rõ địa điểm",
+        )
+        grouped.setdefault(key, []).append(ev)
+
+    parts: list[str] = []
+    for (title, ev_type, dow, s_hm, e_hm, loc), items in list(grouped.items())[:8]:
+        tag = _EVENT_TYPE_VI.get(ev_type, "Sự kiện")
+        items_sorted = sorted(items, key=lambda x: x.start_at)
+        if len(items_sorted) > 1:
+            d_first = items_sorted[0].start_at.strftime("%d/%m")
+            d_last = items_sorted[-1].start_at.strftime("%d/%m")
+            parts.append(
+                f"[{tag}] {title}: lặp {len(items_sorted)} buổi vào {_WEEKDAY_VI[dow]} "
+                f"(từ {d_first} đến {d_last}), {s_hm}–{e_hm}, tại {loc}"
+            )
+        else:
+            d_only = items_sorted[0].start_at.strftime("%d/%m")
+            parts.append(f"[{tag}] {title} ({_WEEKDAY_VI[dow]} {d_only}, {s_hm}–{e_hm}, tại {loc})")
+    if len(grouped) > 8:
+        parts.append(f"và {len(grouped) - 8} nhóm hoạt động khác")
+    return "; ".join(parts)
+
+
 def build_schedule_nlg_spec(
     *,
     events: list[ScheduleEvent],
@@ -161,15 +199,14 @@ def build_schedule_nlg_spec(
     facts: list[str] = []
     required_all: list[str] = []
     required_any: list[str] = []
-    forbidden: list[str] = []
+    forbidden: list[str] = ["km", "cây số"]
+
+    has_work_event = any(e.event_type == "work" for e in events)
+    if not has_work_event:
+        forbidden.extend(["đi làm", "ca làm"])
 
     if events:
-        sample = "; ".join(
-            f"{e.title} ({e.start_at.strftime('%d/%m %H:%M')}-{e.end_at.strftime('%H:%M')}, {e.location_id or 'chưa rõ địa điểm'})"
-            for e in events[:8]
-        )
-        suffix = f" (và {len(events) - 8} buổi khác)" if len(events) > 8 else ""
-        facts.append(f"Lịch đã ghi nhận ({len(events)} buổi): {sample}{suffix}.")
+        facts.append(f"Lịch hiện tại ({len(events)} buổi): {_summarize_events_for_nlg(events)}.")
     if recurrence_note:
         facts.append(recurrence_note)
 
@@ -181,8 +218,8 @@ def build_schedule_nlg_spec(
                 "Hệ thống tạm chưa đề xuất lịch mới cho tới khi sinh viên báo số phút đi lại."
             )
             task = (
-                f"Nhắc rõ hai địa điểm '{loc_a}' và '{loc_b}' rồi hỏi sinh viên đi giữa hai nơi đó mất khoảng bao nhiêu phút "
-                "trong 1-2 câu tiếng Việt tự nhiên (gợi ý nhắn nhanh số phút, ví dụ 25 phút). Không hỏi lưu lịch."
+                f"Nhắc gọn hai địa điểm '{loc_a}' và '{loc_b}' rồi hỏi sinh viên đi giữa hai nơi đó mất khoảng bao nhiêu phút "
+                "trong 1-2 câu tự nhiên (gợi ý nhắn số phút, ví dụ 25 phút). Không đoán km, không hỏi lưu lịch."
             )
         else:
             facts.append(
@@ -191,7 +228,7 @@ def build_schedule_nlg_spec(
             )
             task = (
                 "Hỏi sinh viên mất khoảng bao nhiêu phút di chuyển giữa hai địa điểm trên trong 1-2 câu tự nhiên, "
-                "nhắc rõ chỉ cần nhắn số phút (ví dụ 25 phút). Không hỏi lưu lịch vì chưa có lịch đề xuất."
+                "nhắc rõ chỉ cần nhắn số phút (ví dụ 25 phút). Không đoán km, không hỏi lưu lịch."
             )
         required_any.extend(["phút", "di chuyển", "bao lâu", "đi lại", "mất"])
         forbidden.extend(["lưu lịch", "bấm lưu", "đã xếp lịch đề xuất"])
@@ -237,13 +274,14 @@ def build_schedule_nlg_spec(
                 s_hm = ev.start_at.strftime("%H:%M")
                 e_hm = ev.end_at.strftime("%H:%M")
                 shift_descs.append(f"{ev.title} ({ev.start_at.strftime('%d/%m')} từ {s_hm} đến {e_hm})")
-                required_all.extend([s_hm, e_hm])
+                required_all.append(s_hm)
             else:
                 shift_descs.append(sid)
         facts.append("Đề xuất điều chỉnh từ bộ giải CP-SAT: " + ", ".join(shift_descs) + ".")
         task = (
-            "Giải thích ngắn gọn (2-4 câu tự nhiên) các điểm cần lưu ý, nêu rõ khung giờ đề xuất mới từ CP-SAT (giữ đúng mốc giờ), "
-            "cho biết mức áp lực lịch trình từ XGBoost và hỏi nhẹ sinh viên có muốn lưu lịch này không."
+            "Giải thích ngắn gọn trong 2-3 câu tự nhiên lý do cần điều chỉnh (thiếu giờ nghỉ/di chuyển), "
+            "nêu rõ khung giờ đề xuất mới từ CP-SAT (giữ đúng mốc giờ bắt đầu–kết thúc), "
+            "cho biết mức áp lực từ XGBoost và hỏi nhẹ sinh viên có muốn lưu lịch này không."
         )
     elif solver_result is not None:
         facts.append("Bộ giải CP-SAT chưa tìm thấy khung giờ thay thế khác không bị trùng lịch.")
@@ -255,8 +293,8 @@ def build_schedule_nlg_spec(
             "Trả lời thẳng câu hỏi tư vấn của sinh viên trong 2-3 câu tự nhiên dựa đúng trên cảnh báo và mức áp lực XGBoost."
             if is_advisory
             else (
-                "Phản hồi tự nhiên trong 2-3 câu về lịch vừa nhập, nêu rõ có xung đột hay không, "
-                "thông tin lặp hàng tuần (nếu có), mức áp lực XGBoost và hỏi nhẹ sinh viên có muốn lưu lịch này không."
+                "Phản hồi tự nhiên trong 2-3 câu về lịch vừa nhập, nêu gọn thông tin lặp hàng tuần (nếu có, không liệt kê từng ngày lẻ), "
+                "cho biết có xung đột hay không, mức áp lực XGBoost và hỏi nhẹ sinh viên có muốn lưu lịch này không."
             )
         )
 

@@ -207,3 +207,56 @@ def test_server_uses_llm_nlg_for_schedule_missing_fields_travel_delete_and_oos()
     assert len(overlap_llm.nlg_calls) == 1
     assert "không tự dời được" in r_ov["explanation_vi"]
 
+
+def test_nlg_blocks_invented_km_and_work_label_on_personal_events_and_groups_recurrence() -> None:
+    """Prevent Qwen3-4B from leaking stale history, inventing km distances, or calling personal sports 'đi làm'."""
+    # 1. Mock LLM invents '~5km' and 'đi làm ca 15:00' on a personal badminton + workshop schedule -> rejected cleanly
+    hallucinating_llm = _FakeQwenBackend(
+        lambda _s, _u: "Bạn đi làm ca 15:00 rồi học hội thảo, khoảng cách ~5km nên mất bao nhiêu phút di chuyển?"
+    )
+    saved_badminton = [
+        {
+            "event_id": "BAD_1",
+            "student_id": "SV001",
+            "title": "Đánh cầu lông",
+            "event_type": "personal",
+            "start_at": datetime(2027, 1, 6, 15, 0, tzinfo=TZ_VN).isoformat(),
+            "end_at": datetime(2027, 1, 6, 17, 0, tzinfo=TZ_VN).isoformat(),
+            "location_id": "sân cầu Trúc Long",
+            "is_fixed": False,
+        }
+    ]
+    with patch("src.api.server._get_qwen", return_value=hallucinating_llm):
+        r_travel = analyze_text(
+            AnalyzeTextRequest(
+                text="thứ 4 tuần sau tôi có lịch tham gia hội thảo lúc 14h tới 15h ở trường học",
+                use_gpu=True,
+                saved_events=saved_badminton,
+                history=[{"role": "assistant", "content": "Học Bảo mật 07:30-11:45"}],
+                client_today="2027-01-02",
+            )
+        )
+    assert r_travel["awaiting_travel"] is True
+    assert "5km" not in r_travel["explanation_vi"].lower()
+    assert "đi làm" not in r_travel["explanation_vi"].lower()
+    # Stale history must NOT be passed into schedule-analysis NLG calls
+    assert hallucinating_llm.nlg_calls[0]["history"] is None
+    assert "[Hoạt động cá nhân]" in hallucinating_llm.nlg_calls[0]["system_prompt"]
+
+    # 2. Weekly recurring events are summarized concisely by weekday + date range (not 5 duplicate entries)
+    rec_llm = _FakeQwenBackend(
+        lambda _s, _u: "Mình đã xếp lịch Học Bảo mật thông tin mỗi Thứ 2 từ 04/01 đến 01/02 lúc 07:30–11:45 tại Hutech quận 9, không có xung đột và mức áp lực hiện nhẹ. Bạn có muốn lưu lịch này không?"
+    )
+    with patch("src.api.server._get_qwen", return_value=rec_llm):
+        r_rec = analyze_text(
+            AnalyzeTextRequest(
+                text="tôi học môn bảo mật thông tin từ 7g30 tới 11g45 vào mỗi thứ 2 hàng tuần từ bây giờ cho tới đầu tháng 2 ở Hutech quận 9",
+                use_gpu=True,
+                client_today="2027-01-02",
+            )
+        )
+    sys_prompt = rec_llm.nlg_calls[0]["system_prompt"]
+    assert "lặp 5 buổi vào Thứ 2 (từ 04/01 đến 01/02)" in sys_prompt
+    assert "mỗi Thứ 2 từ 04/01 đến 01/02" in r_rec["explanation_vi"]
+
+

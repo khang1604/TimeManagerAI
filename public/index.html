@@ -424,6 +424,7 @@
       lastUnresolvedConflict = false;
       awaitingTravel = false;
       pendingDraftText = '';
+      chatHistory = [];
       document.getElementById('violationsList').innerHTML = '<li>Chưa có cảnh báo.</li>';
       if (shapChartInstance) {
         shapChartInstance.destroy();
@@ -534,6 +535,7 @@
 
     document.getElementById('clearSavedBtn').onclick = async () => {
       localStorage.removeItem('tm_saved_schedule');
+      chatHistory = [];
       try { await fetch('/api/schedule?student_id=SV001', { method: 'DELETE' }); } catch {}
       confirmMsg.textContent = 'Đã xóa lịch đã lưu';
       renderActiveCalendar();
@@ -570,7 +572,7 @@
 
     addMsg(
       'assistant',
-      'Chào bạn! Hãy nhập lịch học, ca làm việc hoặc dán ảnh thời khóa biểu để mình kiểm tra xung đột và dự báo quá tải. Khi có hai địa điểm khác nhau sát giờ, mình sẽ hỏi thẳng thời gian di chuyển ngay trong đoạn chat.'
+      'Chào bạn! Hãy nhập lịch học, ca làm việc hoặc dán ảnh thời khóa biểu để mình kiểm tra xung đột và dự báo quá tải.'
     );
 
     let calWeekScrolled = false;
@@ -637,7 +639,7 @@
       const nowTop = (nowMin / 60) * PX_PER_HOUR;
 
       const headerHtml = `
-        <div class="sticky top-0 z-20 grid grid-cols-[40px_repeat(7,minmax(68px,1fr))] gap-1 pb-1.5 text-center items-center" style="background:var(--surface)">
+        <div class="sticky top-0 z-20 grid grid-cols-[38px_repeat(7,minmax(0,1fr))] gap-1 pb-1.5 text-center items-center" style="background:var(--surface)">
           <div></div>
           ${days.map(d => `
             <div class="flex flex-col items-center gap-0.5 py-0.5">
@@ -680,7 +682,7 @@
               </button>
             </div>
             <div class="tabular-nums opacity-90 whitespace-nowrap">${escapeHtml(e.start_at.slice(11, 16))}–${escapeHtml(e.end_at.slice(11, 16))}</div>
-            ${height >= 44 && loc ? `<div class="opacity-75 truncate">${escapeHtml(loc)}</div>` : ''}
+            ${height >= 34 && loc ? `<div class="opacity-75 truncate">${escapeHtml(loc)}</div>` : ''}
           </div>`;
         }).join('');
         const nowMarker = days[colIdx].isToday
@@ -689,7 +691,7 @@
         return `<div class="tm-cal-col relative rounded-xl overflow-hidden" data-today="${days[colIdx].isToday}" style="height:${TOTAL_HEIGHT}px">${hourLines}${cards}${nowMarker}</div>`;
       }).join('');
 
-      el.innerHTML = `<div class="min-w-[540px] pb-3">${headerHtml}<div class="grid grid-cols-[40px_repeat(7,minmax(68px,1fr))] gap-1 items-start pt-2"><div class="relative" style="height:${TOTAL_HEIGHT}px">${hourLabels}</div>${colsHtml}</div></div>`;
+      el.innerHTML = `<div class="min-w-[460px] pb-3">${headerHtml}<div class="grid grid-cols-[38px_repeat(7,minmax(0,1fr))] gap-1 items-start pt-2"><div class="relative" style="height:${TOTAL_HEIGHT}px">${hourLabels}</div>${colsHtml}</div></div>`;
       el.querySelectorAll('[data-del-eid]').forEach(btn => {
         btn.onclick = (ev) => {
           ev.stopPropagation();

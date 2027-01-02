@@ -405,9 +405,9 @@ class TimeManagerController:
             facts=facts,
             user_message=user_message,
             fallback_text=fallback_text,
-            history=history,
+            history=None,
             required_all=req_all,
             required_any=req_any,
             forbidden_substrings=forbidden,
-            max_new_tokens=240,
+            max_new_tokens=160,
         )

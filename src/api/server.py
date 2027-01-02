@@ -326,9 +326,9 @@ def _handle_delete_or_reject_intent(
             facts=["Hành động đã thực thi: đã xóa toàn bộ lịch đề xuất và lịch đã lưu."],
             user_message=raw,
             fallback_text="Mình đã xóa toàn bộ lịch đề xuất và lịch đã lưu rồi. Bạn cứ nhập lịch mới bất cứ lúc nào nhé.",
-            history=req.history,
+            history=None,
             required_any=("xóa", "dọn", "trống", "hủy"),
-            max_new_tokens=110,
+            max_new_tokens=90,
         )
         return {
             "is_chat": False,
@@ -350,9 +350,9 @@ def _handle_delete_or_reject_intent(
             facts=["Hành động đã thực thi: đã hủy và xóa toàn bộ lịch đề xuất tạm thời; lịch đã lưu trước đó vẫn giữ nguyên."],
             user_message=raw,
             fallback_text="Mình đã hủy và xóa sạch lịch đề xuất hiện tại rồi. Bạn cứ nhắn lại lịch mới hoặc điều chỉnh nhé.",
-            history=req.history,
+            history=None,
             required_any=("hủy", "xóa", "bỏ", "dọn"),
-            max_new_tokens=110,
+            max_new_tokens=90,
         )
         return {
             "is_chat": False,
@@ -380,9 +380,9 @@ def _handle_delete_or_reject_intent(
             facts=["Trạng thái hiện tại: danh sách lịch đang trống (0 sự kiện)."],
             user_message=raw,
             fallback_text="Hiện lịch đang trống nên không có sự kiện nào để xóa.",
-            history=req.history,
+            history=None,
             required_any=("trống", "chưa có", "không có"),
-            max_new_tokens=100,
+            max_new_tokens=90,
         )
         return {
             "is_chat": True,
@@ -445,9 +445,9 @@ def _handle_delete_or_reject_intent(
             ],
             user_message=raw,
             fallback_text="Mình không tìm thấy buổi lịch nào khớp yêu cầu để xóa. Bạn kiểm tra lại đúng thứ hoặc tên môn nhé.",
-            history=req.history,
+            history=None,
             required_any=("không tìm thấy", "không có", "chưa thấy", "kiểm tra"),
-            max_new_tokens=120,
+            max_new_tokens=100,
         )
         return {
             "is_chat": True,
@@ -467,9 +467,9 @@ def _handle_delete_or_reject_intent(
         ],
         user_message=raw,
         fallback_text=f"Mình đã xóa {len(removed)} buổi lịch: {removed_desc}.",
-        history=req.history,
+        history=None,
         required_any=("xóa", "gỡ", "bỏ", "hủy"),
-        max_new_tokens=130,
+        max_new_tokens=100,
     )
     return {
         "is_chat": False,
@@ -538,10 +538,10 @@ def _build_missing_fields_reply(
         facts=facts,
         user_message=user_message or combined_text,
         fallback_text=fallback,
-        history=history,
+        history=None,
         required_groups=tuple(required_groups),
         forbidden_substrings=("lưu lịch", "bấm lưu", "đã xếp lịch"),
-        max_new_tokens=140,
+        max_new_tokens=110,
     )
 
 
@@ -579,10 +579,10 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
             facts=["Phạm vi hỗ trợ duy nhất: xếp lịch học, ca làm việc, hoạt động cá nhân, kiểm tra thời gian nghỉ/di chuyển và dự báo quá tải."],
             user_message=raw,
             fallback_text=oos_fallback,
-            history=req.history,
+            history=None,
             required_any=("lịch", "thời khóa biểu", "ca làm", "hỗ trợ", "phạm vi"),
             forbidden_substrings=("```", "def ", "select ", "tuyến số", "paracetamol", "google maps"),
-            max_new_tokens=120,
+            max_new_tokens=100,
         )
         return {
             "is_chat": True,
@@ -741,6 +741,33 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
                 ),
             }
 
+        if missing_day:
+            # Skip GPU NLU call when day/weekday is already missing (saves ~10s on T4)
+            preview_parsed = parse_schedule_text(
+                combined_text,
+                backend=None,
+                default_student_id=req.student_id,
+                base_date=monday.isoformat(),
+                reference_date=today,
+            )
+            missing_loc_preview = bool(preview_parsed) and any(not ev.location_id for ev in preview_parsed)
+            return {
+                "is_chat": True,
+                "needs_clarification": True,
+                "pending_draft_text": combined_text,
+                "student_id": req.student_id,
+                "explanation_vi": _build_missing_fields_reply(
+                    combined_text,
+                    preview_parsed,
+                    missing_day=True,
+                    missing_time=not preview_parsed,
+                    missing_loc=missing_loc_preview,
+                    backend=backend,
+                    user_message=raw,
+                    history=None,
+                ),
+            }
+
         weekday_vi = _WEEKDAY_VI[today.weekday()]
         tomorrow_str = (today + timedelta(days=1)).isoformat()
         prompt = (
@@ -837,6 +864,11 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
         kw in raw.lower()
         for kw in ("có nên", "nên không", "nên ko", "ổn không", "ổn ko", "được không", "đc không", "quá tải không", "quá tải ko", "?")
     )
+    nlg_user_msg = (
+        f"Thời gian di chuyển giữa hai địa điểm là {raw}. Hãy kiểm tra xung đột và đề xuất khung giờ phù hợp giúp mình."
+        if is_travel_followup
+        else ("Mình vừa tải tệp CSV thời khóa biểu, nhờ bạn phân tích giúp." if is_csv else raw)
+    )
     controller = TimeManagerController(travel_lookup=travel_lookup, nlg_backend=backend)
     resp = controller.analyze_and_propose(
         student_id=req.student_id,
@@ -844,8 +876,8 @@ def analyze_text(req: AnalyzeTextRequest) -> dict[str, Any]:
         available_shifts=dynamic_cands,
         target_shifts=target_shifts,
         focus_dates=focus_dates,
-        user_message=raw if not is_csv else "Mình vừa tải tệp CSV thời khóa biểu, nhờ bạn phân tích giúp.",
-        history=req.history,
+        user_message=nlg_user_msg,
+        history=None,
         recurrence_note=recurrence_note,
         is_advisory=is_advisory,
     )

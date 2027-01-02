@@ -320,7 +320,7 @@ class QwenTextBackend:
             enable_thinking=False,
         )
         inputs = self._tokenizer([text], return_tensors="pt").to(self._model.device)
-        output_ids = self._model.generate(**inputs, max_new_tokens=384, do_sample=False)
+        output_ids = self._model.generate(**inputs, max_new_tokens=256, do_sample=False)
         generated = output_ids[0][inputs.input_ids.shape[1] :]
         return self._tokenizer.decode(generated, skip_special_tokens=True).strip()
 
@@ -329,14 +329,14 @@ class QwenTextBackend:
         system_prompt: str,
         user_prompt: str,
         history: list[dict[str, str]] | None = None,
-        max_new_tokens: int = 220,
-        temperature: float = 0.45,
+        max_new_tokens: int = 160,
+        temperature: float = 0.35,
     ) -> str:
         """Run non-thinking inference for natural multi-turn Vietnamese NLG/chat."""
         self._ensure_loaded()
         messages = [{"role": "system", "content": system_prompt}]
         if history:
-            for msg in history[-8:]:
+            for msg in history[-6:]:
                 role = msg.get("role")
                 content = msg.get("content")
                 if role in ("user", "assistant") and content:
@@ -354,8 +354,8 @@ class QwenTextBackend:
             max_new_tokens=max_new_tokens,
             do_sample=True,
             temperature=temperature,
-            top_p=0.88,
-            repetition_penalty=1.08,
+            top_p=0.85,
+            repetition_penalty=1.1,
         )
         generated = output_ids[0][inputs.input_ids.shape[1] :]
         return self._tokenizer.decode(generated, skip_special_tokens=True).strip()
